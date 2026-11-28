@@ -1,5 +1,5 @@
 // Package v2_0 is the profile for product version 2.0: the ML-DSA timestamp
-// authority.
+// authority and the Rekor identity log.
 package v2_0
 
 import (
@@ -19,6 +19,6 @@ func Profile() (*versions.Profile, error) {
 	return &versions.Profile{
 		Version:      Version,
 		Images:       images,
-		Capabilities: []versions.Capability{versions.CapabilityTSA},
+		Capabilities: []versions.Capability{versions.CapabilityTSA, versions.CapabilityRekor},
 	}, nil
 }

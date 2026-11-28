@@ -245,6 +245,9 @@ func TestKeyToInstance(t *testing.T) {
 		"intermediate": {secret("demo-tsa-intermediate-1-1", tsaCA.genLabels(cr, RoleTSAIntermediate, caGen{1, 1})), 1},
 		"chain":        {&corev1.ConfigMap{Namespace: "ns", Name: "demo-tsa-chain-1-1", Labels: tsaCA.genLabels(cr, RoleTSAChain, caGen{1, 1})}, 1},
 		"trusted root": {&corev1.ConfigMap{Namespace: "ns", Name: "demo-trusted-root", Labels: map[string]string{LabelName: "trusted-root", LabelInstance: "demo"}}, 1},
+		"log key":      {secret("demo-rekor-key-1", rekorRecordLabels(cr, RoleRekorKey, 1)), 1},
+		"log record":   {&corev1.ConfigMap{Namespace: "ns", Name: "demo-rekor-log-1", Labels: rekorRecordLabels(cr, RoleRekorLog, 1)}, 1},
+		"log volume":   {&corev1.PersistentVolumeClaim{Namespace: "ns", Name: "demo-rekor-1", Labels: rekorSelector(cr, 1)}, 1},
 		"unrelated":    {secret("other", map[string]string{LabelInstance: "demo"}), 0},
 	} {
 		got := keyToInstance(context.Background(), tc.obj)

@@ -53,7 +53,10 @@ type upgrade struct {
 	handover        time.Duration
 	readyAfter      bool
 	readyConditions []metav1.Condition
-	nonDefault      nonDefaultUpgrade
+	// logKey is whether the new operator gave the instance a checkpoint
+	// key; keysAfter leaves it out.
+	logKey     bool
+	nonDefault nonDefaultUpgrade
 	// before is a timestamp the instance issued on the previous head.
 	before *stamped
 }
@@ -64,6 +67,7 @@ type nonDefaultUpgrade struct {
 	ready      bool
 	conditions []metav1.Condition
 	keysAfter  map[string]types.UID
+	logKey     bool
 	signers    []pqcv1alpha1.KeyStatus
 }
 
@@ -109,6 +113,7 @@ func installUpgrade(ctx context.Context) error {
 	if u.keysBefore, err = keySecrets(ctx, u.instance); err != nil {
 		return err
 	}
+	takeLogKey(u.keysBefore, u.instance.Name)
 	if len(u.keysBefore) < 2 {
 		return fmt.Errorf("instance on %s has key Secrets %v, want the CA and a signer", u.from, u.keysBefore)
 	}
@@ -148,11 +153,12 @@ func installUpgrade(ctx context.Context) error {
 	}
 
 	// The new operator reconciles the instance it inherited.
-	u.readyAfter = waitReady(ctx, cr) == nil
+	u.readyAfter = waitLogReady(ctx, cr) == nil
 	u.readyConditions = cr.Status.Conditions
 	if u.keysAfter, err = keySecrets(ctx, u.instance); err != nil {
 		return err
 	}
+	u.logKey = takeLogKey(u.keysAfter, u.instance.Name)
 	if err := checkNonDefault(ctx, nonDefault, &u.nonDefault); err != nil {
 		return err
 	}
@@ -191,6 +197,7 @@ func createNonDefault(ctx context.Context, t *nonDefaultUpgrade) (*pqcv1alpha1.S
 	}
 	var err error
 	t.keysBefore, err = keySecrets(ctx, client.ObjectKeyFromObject(cr))
+	takeLogKey(t.keysBefore, cr.Name)
 	return cr, err
 }
 
@@ -207,17 +214,31 @@ func enableFulcio(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) error {
 
 // checkNonDefault records the non-default instance on the new operator.
 func checkNonDefault(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, t *nonDefaultUpgrade) error {
-	t.ready = waitReady(ctx, cr) == nil
+	t.ready = waitLogReady(ctx, cr) == nil
 	t.conditions = cr.Status.Conditions
 	t.signers = cr.Status.TSA.Signers
 	var err error
-	t.keysAfter, err = keySecrets(ctx, client.ObjectKeyFromObject(cr))
-	return err
+	if t.keysAfter, err = keySecrets(ctx, client.ObjectKeyFromObject(cr)); err != nil {
+		return err
+	}
+	t.logKey = takeLogKey(t.keysAfter, cr.Name)
+	return nil
+}
+
+// takeLogKey removes the instance's checkpoint key from keys, so a head
+// without the identity log compares with one that adds it, and reports
+// whether it was there.
+func takeLogKey(keys map[string]types.UID, instance string) bool {
+	name := controller.RekorKeySecretName(instance, 1)
+	_, ok := keys[name]
+	delete(keys, name)
+	return ok
 }
 
 // TestUpgrade checks the upgrade installUpgrade ran: the instance created on
-// the previous head is Ready on the new operator with the same keys, and the
-// new operator took the leader lease without waiting it out.
+// the previous head is Ready on the new operator with the same keys and an
+// identity log it can write to, and the new operator took the leader lease
+// without waiting it out.
 func TestUpgrade(t *testing.T) {
 	if upgraded == nil {
 		t.Skip("no previous alpha head: this is the first alpha")
@@ -231,12 +252,19 @@ func TestUpgrade(t *testing.T) {
 	if !maps.Equal(u.keysBefore, u.keysAfter) {
 		t.Errorf("key Secrets changed across the upgrade:\nbefore %v\nafter  %v", u.keysBefore, u.keysAfter)
 	}
+	if !u.logKey {
+		t.Errorf("instance %s has no checkpoint key after the upgrade: spec.rekor defaults on", u.instance)
+	}
 	if u.handover > handoverLimit {
 		t.Errorf("new operator took %s to lead (limit %s, lease %s): "+
 			"the in-place CSV replacement left the old lease to expire",
 			u.handover.Round(time.Second), handoverLimit, leaseDuration)
 	}
 	cr := &pqcv1alpha1.SecureSignPQC{Namespace: u.instance.Namespace, Name: u.instance.Name}
+	if err := k8s.Get(t.Context(), u.instance, cr); err != nil {
+		t.Fatal(err)
+	}
+	writeVerified(t, t.Context(), cr)
 	rotateUpgraded(t, cr, u.before)
 	deleteInstance(t, cr)
 }
@@ -309,6 +337,9 @@ func TestUpgradeKeepsSigningSettings(t *testing.T) {
 	}
 	if !maps.Equal(nd.keysBefore, nd.keysAfter) {
 		t.Errorf("key Secrets changed across the upgrade:\nbefore %v\nafter  %v", nd.keysBefore, nd.keysAfter)
+	}
+	if !nd.logKey {
+		t.Errorf("instance %s has no checkpoint key after the upgrade", nonDefaultInstance)
 	}
 	if len(nd.signers) == 0 ||
 		nd.signers[0].Generation != nonDefaultGeneration || nd.signers[0].Algorithm != nonDefaultAlgorithm {
@@ -411,6 +442,20 @@ func waitReady(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) error {
 		}
 		return cr.Status.ObservedGeneration == cr.Generation &&
 			meta.IsStatusConditionTrue(cr.Status.Conditions, pqcv1alpha1.ConditionReady), nil
+	})
+}
+
+// waitLogReady waits for cr to be Ready with its identity log: the
+// previous head's Ready stands until the new operator reconciles an
+// instance whose generation the upgrade did not change.
+func waitLogReady(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) error {
+	return poll(ctx, 5*time.Minute, func() (bool, error) {
+		if err := k8s.Get(ctx, client.ObjectKeyFromObject(cr), cr); err != nil {
+			return false, err
+		}
+		return cr.Status.ObservedGeneration == cr.Generation &&
+			meta.IsStatusConditionTrue(cr.Status.Conditions, pqcv1alpha1.ConditionReady) &&
+			meta.IsStatusConditionTrue(cr.Status.Conditions, pqcv1alpha1.ConditionRekorReady), nil
 	})
 }
 

@@ -17,11 +17,17 @@ type Capability string
 const (
 	// CapabilityTSA is the RFC 3161 timestamp authority.
 	CapabilityTSA Capability = "tsa"
+	// CapabilityRekor is the Rekor identity log.
+	CapabilityRekor Capability = "rekor"
 )
 
 // Image keys in images.env.
 const (
 	ImageTSA = "TSA_IMAGE"
+	// ImageRekor is rekor-tiles, the identity log server.
+	ImageRekor = "REKOR_V3_IMAGE"
+	// ImageNginx serves a log's checkpoint and tiles from its volume.
+	ImageNginx = "NGINX_IMAGE"
 )
 
 // Profile describes one product version.

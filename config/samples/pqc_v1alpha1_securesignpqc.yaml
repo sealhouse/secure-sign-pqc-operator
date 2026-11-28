@@ -9,3 +9,6 @@ spec:
   tsa:
     signing:
       algorithm: ML-DSA-65
+  rekor:
+    storage:
+      size: 5Gi

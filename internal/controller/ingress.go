@@ -55,10 +55,28 @@ func (r *SecureSignPQCReconciler) clusterDomain(ctx context.Context) (string, er
 	return domain, err
 }
 
-// tsaIngressHost is spec.tsa.ingress.host, or on OpenShift
+// ingressTarget is one component's Ingress.
+type ingressTarget struct {
+	spec pqcv1alpha1.IngressSpec
+	// field is spec's path, for messages.
+	field string
+	// name names the Ingress, and service the Service it routes to.
+	name, service string
+	labels        map[string]string
+	condition     string
+}
+
+func tsaIngressTarget(cr *pqcv1alpha1.SecureSignPQC) ingressTarget {
+	return ingressTarget{
+		spec: cr.Spec.TSA.Ingress, field: "spec.tsa.ingress", name: TSAName(cr.Name), service: TSAName(cr.Name),
+		labels: tsaLabels(cr), condition: pqcv1alpha1.ConditionTSAIngressReady,
+	}
+}
+
+// ingressHost is the target's host, or on OpenShift
 // <service>-<namespace>.<cluster domain>.
-func (r *SecureSignPQCReconciler) tsaIngressHost(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, openshift bool) (string, error) {
-	if h := cr.Spec.TSA.Ingress.Host; h != "" {
+func (r *SecureSignPQCReconciler) ingressHost(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, tgt ingressTarget, openshift bool) (string, error) {
+	if h := tgt.spec.Host; h != "" {
 		return h, nil
 	}
 	if openshift {
@@ -67,12 +85,12 @@ func (r *SecureSignPQCReconciler) tsaIngressHost(ctx context.Context, cr *pqcv1a
 			return "", err
 		}
 		if domain != "" {
-			label := TSAName(cr.Name) + "-" + cr.Namespace
+			label := tgt.name + "-" + cr.Namespace
 			host := label + "." + domain
 			if len(validation.IsDNS1123Label(label)) > 0 || len(validation.IsDNS1123Subdomain(host)) > 0 {
 				return "", &blockedError{
 					reason: "IngressHostTooLong",
-					msg:    fmt.Sprintf("the default host %s is not a valid DNS name; set spec.tsa.ingress.host", host),
+					msg:    fmt.Sprintf("the default host %s is not a valid DNS name; set %s.host", host, tgt.field),
 				}
 			}
 			return host, nil
@@ -80,16 +98,16 @@ func (r *SecureSignPQCReconciler) tsaIngressHost(ctx context.Context, cr *pqcv1a
 	}
 	return "", &blockedError{
 		reason: "IngressHostRequired",
-		msg:    "spec.tsa.ingress.host is required: the cluster has no OpenShift ingress domain",
+		msg:    tgt.field + ".host is required: the cluster has no OpenShift ingress domain",
 	}
 }
 
-func tsaIngress(cr *pqcv1alpha1.SecureSignPQC, host string, openshift bool) *networkingv1ac.IngressApplyConfiguration {
-	labels := maps.Clone(cr.Spec.TSA.Ingress.Labels)
+func renderIngress(cr *pqcv1alpha1.SecureSignPQC, tgt ingressTarget, host string, openshift bool) *networkingv1ac.IngressApplyConfiguration {
+	labels := maps.Clone(tgt.spec.Labels)
 	if labels == nil {
 		labels = map[string]string{}
 	}
-	maps.Copy(labels, tsaLabels(cr))
+	maps.Copy(labels, tgt.labels)
 	spec := networkingv1ac.IngressSpec().
 		WithRules(networkingv1ac.IngressRule().
 			WithHost(host).
@@ -99,9 +117,9 @@ func tsaIngress(cr *pqcv1alpha1.SecureSignPQC, host string, openshift bool) *net
 					WithPathType(networkingv1.PathTypePrefix).
 					WithBackend(networkingv1ac.IngressBackend().
 						WithService(networkingv1ac.IngressServiceBackend().
-							WithName(TSAName(cr.Name)).
+							WithName(tgt.service).
 							WithPort(networkingv1ac.ServiceBackendPort().WithName("http")))))))
-	ing := networkingv1ac.Ingress(TSAName(cr.Name), cr.Namespace).
+	ing := networkingv1ac.Ingress(tgt.name, cr.Namespace).
 		WithLabels(labels).
 		WithOwnerReferences(ownerReference(cr))
 	if openshift {
@@ -112,17 +130,18 @@ func tsaIngress(cr *pqcv1alpha1.SecureSignPQC, host string, openshift bool) *net
 	return ing.WithSpec(spec)
 }
 
-// reconcileTSAIngress applies the TSA Ingress if spec.tsa.ingress is
-// enabled and sets the TSAIngressReady condition. A spec it cannot act on
-// is reported in the condition, not returned, so it never holds up the TSA.
-func (r *SecureSignPQCReconciler) reconcileTSAIngress(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, tsaAvailable bool) error {
-	if !cr.Spec.TSA.Ingress.Enabled {
-		meta.RemoveStatusCondition(&cr.Status.Conditions, pqcv1alpha1.ConditionTSAIngressReady)
-		cr.Status.TSA.ExternalURL = ""
+// reconcileIngress applies the target's Ingress if it is enabled and sets
+// its condition, and externalURL once the component is available. A spec
+// it cannot act on is reported in the condition, not returned, so it never
+// holds up the component.
+func (r *SecureSignPQCReconciler) reconcileIngress(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, tgt ingressTarget, available bool, externalURL *string) error {
+	if !tgt.spec.Enabled {
+		meta.RemoveStatusCondition(&cr.Status.Conditions, tgt.condition)
+		*externalURL = ""
 		return nil
 	}
-	c := metav1.Condition{Type: pqcv1alpha1.ConditionTSAIngressReady, Status: metav1.ConditionFalse}
-	url, err := r.applyTSAIngress(ctx, cr)
+	c := metav1.Condition{Type: tgt.condition, Status: metav1.ConditionFalse}
+	url, err := r.applyIngress(ctx, cr, tgt)
 	if blocked, ok := errors.AsType[*blockedError](err); ok {
 		c.Reason, c.Message = blocked.reason, blocked.msg
 		setCondition(cr, c)
@@ -135,22 +154,22 @@ func (r *SecureSignPQCReconciler) reconcileTSAIngress(ctx context.Context, cr *p
 	}
 	c.Status, c.Reason, c.Message = metav1.ConditionTrue, "Applied", "Ingress serves "+url
 	setCondition(cr, c)
-	if tsaAvailable {
-		cr.Status.TSA.ExternalURL = url
+	if available {
+		*externalURL = url
 	}
 	return nil
 }
 
-func (r *SecureSignPQCReconciler) applyTSAIngress(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) (string, error) {
+func (r *SecureSignPQCReconciler) applyIngress(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, tgt ingressTarget) (string, error) {
 	openshift, err := r.servesRoutes()
 	if err != nil {
 		return "", err
 	}
-	host, err := r.tsaIngressHost(ctx, cr, openshift)
+	host, err := r.ingressHost(ctx, cr, tgt, openshift)
 	if err != nil {
 		return "", err
 	}
-	if err := r.Apply(ctx, tsaIngress(cr, host, openshift), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
+	if err := r.Apply(ctx, renderIngress(cr, tgt, host, openshift), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		return "", err
 	}
 	scheme := "http"

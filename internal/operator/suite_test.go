@@ -304,6 +304,9 @@ func createNamespace(t *testing.T, prefix string) string {
 	return ns.Name
 }
 
+// pvcProtection is the finalizer the API server puts on a claim.
+const pvcProtection = "kubernetes.io/pvc-protection"
+
 // removeNamespace does what envtest's missing namespace controller and
 // garbage collector would: it deletes everything in ns, instances first so
 // an operator still running does not recreate what they own, then ns.
@@ -364,6 +367,14 @@ func removeNamespace(t *testing.T, ns string) {
 			}
 			for _, o := range l.Items {
 				left = append(left, r.Resource+"/"+o.GetName())
+				// No pod uses a claim here, so the PVC protection
+				// controller would release it.
+				if r.Resource == "persistentvolumeclaims" && slices.Contains(o.GetFinalizers(), pvcProtection) {
+					o.SetFinalizers(slices.DeleteFunc(o.GetFinalizers(), func(f string) bool { return f == pvcProtection }))
+					if _, err := dyn.Resource(r).Namespace(ns).Update(ctx, &o, metav1.UpdateOptions{}); err != nil && !apierrors.IsNotFound(err) {
+						return fmt.Errorf("release %s: %w", o.GetName(), err)
+					}
+				}
 			}
 		}
 		if len(left) > 0 {

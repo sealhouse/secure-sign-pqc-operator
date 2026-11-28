@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -54,6 +55,53 @@ type SecureSignPQCSpec struct {
 	// +kubebuilder:default={}
 	// +optional
 	TSA TSASpec `json:"tsa,omitzero"`
+
+	// rekor configures the Rekor identity log, which records signing
+	// events. It is on unless disabled.
+	// +kubebuilder:default={}
+	// +optional
+	Rekor RekorSpec `json:"rekor,omitzero"`
+}
+
+// RekorSpec configures the Rekor identity log.
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.enabled) || !oldSelf.enabled || (has(self.enabled) && self.enabled)",message="rekor cannot be disabled"
+type RekorSpec struct {
+	// enabled deploys the identity log. It may be turned off only when the
+	// instance is created.
+	// +kubebuilder:default=true
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// storage is the volume each log shard keeps its entries on.
+	// +kubebuilder:default={}
+	// +optional
+	Storage RekorStorage `json:"storage,omitzero"`
+
+	// ingress exposes the identity log outside the cluster.
+	// +kubebuilder:default={}
+	// +optional
+	Ingress IngressSpec `json:"ingress,omitzero"`
+
+	PodOptions `json:",inline"`
+}
+
+// IsEnabled reports whether the identity log is deployed: unset is on.
+func (s RekorSpec) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+
+// RekorStorage is a log shard's PersistentVolumeClaim.
+// +kubebuilder:validation:XValidation:rule="has(self.storageClassName) == has(oldSelf.storageClassName) && (!has(self.storageClassName) || self.storageClassName == oldSelf.storageClassName)",message="storageClassName cannot be changed"
+type RekorStorage struct {
+	// size is the volume's requested capacity. It may be raised where the
+	// storage class allows volume expansion, and never lowered.
+	// +kubebuilder:default="5Gi"
+	// +optional
+	Size *resource.Quantity `json:"size,omitempty"`
+
+	// storageClassName is the volume's StorageClass; without one the
+	// cluster's default is used. It cannot be changed.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	StorageClassName string `json:"storageClassName,omitempty"`
 }
 
 // FulcioSpec enables certificate signing.
@@ -331,6 +379,56 @@ type TSAStatus struct {
 	Signers []KeyStatus `json:"signers,omitempty"`
 }
 
+// ShardStatus describes one shard of the identity log: a log with its own
+// checkpoint key.
+type ShardStatus struct {
+	// shard is the shard's number.
+	// +required
+	Shard int32 `json:"shard"`
+
+	// url is the shard's in-cluster base URL, as the trusted root lists it.
+	// +required
+	URL string `json:"url"`
+
+	// origin is the shard's checkpoint origin, the host of its URL.
+	// +required
+	Origin string `json:"origin"`
+
+	// logID is the base64 log ID the trusted root lists the shard under:
+	// the SHA-256 of its origin and checkpoint key.
+	// +required
+	LogID string `json:"logID"`
+
+	// algorithm is the checkpoint key's ML-DSA parameter set.
+	// +required
+	Algorithm Algorithm `json:"algorithm"`
+
+	// validFrom is the start of the shard's validity in the trusted root.
+	// +required
+	ValidFrom metav1.Time `json:"validFrom"`
+
+	// stage is Pending until the shard accepts entries, then Active.
+	// +required
+	Stage KeyStage `json:"stage"`
+}
+
+// RekorStatus reports the identity log's endpoints and shards.
+type RekorStatus struct {
+	// url is the in-cluster base URL of the shard that accepts entries.
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// externalURL is its base URL through its Ingress, when
+	// spec.rekor.ingress is enabled.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
+	// shards are the log's shards, newest first.
+	// +listType=atomic
+	// +optional
+	Shards []ShardStatus `json:"shards,omitempty"`
+}
+
 // Condition types set on SecureSignPQC.
 const (
 	// ConditionReady is True when every component of the instance is ready.
@@ -349,6 +447,12 @@ const (
 	// ConditionTSACARotation is True while a TSA CA rotation rolls out,
 	// with reason RotationHeld when a further raise waits for it.
 	ConditionTSACARotation = "TSACARotation"
+	// ConditionRekorReady is True when the identity log accepts entries; it
+	// is absent while spec.rekor is disabled.
+	ConditionRekorReady = "RekorReady"
+	// ConditionRekorIngressReady is True when the Rekor Ingress is applied;
+	// it is absent unless spec.rekor.ingress is enabled.
+	ConditionRekorIngressReady = "RekorIngressReady"
 )
 
 // FIPSAnnotation on a SecureSignPQC sets the FIPS 140-3 mode of its
@@ -376,6 +480,10 @@ type SecureSignPQCStatus struct {
 	// tsa reports the timestamp authority's endpoints and keys.
 	// +optional
 	TSA TSAStatus `json:"tsa,omitzero"`
+
+	// rekor reports the identity log's endpoints and shards.
+	// +optional
+	Rekor RekorStatus `json:"rekor,omitzero"`
 }
 
 // +kubebuilder:object:root=true
@@ -388,7 +496,8 @@ type SecureSignPQCStatus struct {
 
 // SecureSignPQC is one PQC signing deployment at a given product version.
 // Its name prefixes Service names and is a label value, so it must be a
-// DNS-1035 label short enough for the longest suffix, "-tsa".
+// DNS-1035 label short enough for the TSA's suffix, "-tsa"; longer Service
+// names are shortened with a hash.
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 59 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="name must be a DNS-1035 label of at most 59 characters"
 type SecureSignPQC struct {
 	metav1.TypeMeta `json:",inline"`
