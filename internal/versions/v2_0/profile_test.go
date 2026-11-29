@@ -14,7 +14,12 @@ func TestProfileHasEveryImageItsCapabilitiesNeed(t *testing.T) {
 	if !p.Has(versions.CapabilityTSA) {
 		t.Fatal("2.0 must deploy the TSA")
 	}
-	if _, err := p.Image(versions.ImageTSA); err != nil {
-		t.Fatal(err)
+	if !p.Has(versions.CapabilityRekor) {
+		t.Fatal("2.0 must deploy the identity log")
+	}
+	for _, key := range []string{versions.ImageTSA, versions.ImageRekor, versions.ImageNginx} {
+		if _, err := p.Image(key); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

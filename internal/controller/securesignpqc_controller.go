@@ -88,6 +88,7 @@ type SecureSignPQCReconciler struct {
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile converges one SecureSignPQC on the profile for its spec.version.
@@ -140,7 +141,23 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				cr.Status.TSA.URL = TSAURL(&cr)
 			}
 			ready = ready && tsaReady
-			err = r.reconcileTSAIngress(ctx, &cr, tsaReady)
+			err = r.reconcileIngress(ctx, &cr, tsaIngressTarget(&cr), tsaReady, &cr.Status.TSA.ExternalURL)
+		}
+	}
+
+	switch {
+	case err != nil:
+	case !cr.Spec.Rekor.IsEnabled():
+		for _, t := range []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady} {
+			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
+		}
+	case profile.Has(versions.CapabilityRekor):
+		var ro rollout
+		ro, err = r.reconcileRekor(ctx, &cr, profile)
+		if err == nil {
+			setComponent(&cr, pqcv1alpha1.ConditionRekorReady, ro, "identity log")
+			ready = ready && ro.available
+			err = r.reconcileIngress(ctx, &cr, rekorIngressTarget(&cr), ro.available, &cr.Status.Rekor.ExternalURL)
 		}
 	}
 
@@ -328,8 +345,8 @@ func (r *SecureSignPQCReconciler) resetFailures(key types.NamespacedName) {
 	r.mu.Unlock()
 }
 
-// keyToInstance maps a key Secret, chain record or trusted root to its
-// SecureSignPQC.
+// keyToInstance maps a key Secret, chain or log record, trusted root, or a
+// Rekor volume or configuration to its SecureSignPQC.
 func keyToInstance(_ context.Context, obj client.Object) []reconcile.Request {
 	labels := obj.GetLabels()
 	name, ok := labels[LabelInstance]
@@ -337,7 +354,8 @@ func keyToInstance(_ context.Context, obj client.Object) []reconcile.Request {
 		return nil
 	}
 	role := labels[LabelKeyRole]
-	owned := role == RoleTSASigner || labels[LabelName] == "trusted-root" ||
+	owned := role == RoleTSASigner || role == RoleRekorKey || role == RoleRekorLog ||
+		labels[LabelName] == "trusted-root" || labels[LabelName] == rekorAppName ||
 		slices.ContainsFunc(caComponents, func(c caComponent) bool { return c.ownsRole(role) })
 	if !owned {
 		return nil
@@ -405,6 +423,7 @@ func (r *SecureSignPQCReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&networkingv1.Ingress{}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(keyToInstance)).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(keyToInstance)).
+		Watches(&corev1.PersistentVolumeClaim{}, handler.EnqueueRequestsFromMapFunc(keyToInstance)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: r.Settings.Load().ConcurrentReconciles,
 			RateLimiter:             RateLimiter(r.Settings),

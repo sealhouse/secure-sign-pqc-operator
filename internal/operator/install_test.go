@@ -31,10 +31,15 @@ import (
 	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
 )
 
+// newInstance is an instance with the TSA and without the identity log,
+// which rekor_test.go covers.
 func newInstance(ns string) *pqcv1alpha1.SecureSignPQC {
 	return &pqcv1alpha1.SecureSignPQC{
 		Namespace: ns, Name: "demo",
-		Spec: pqcv1alpha1.SecureSignPQCSpec{Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}},
+		Spec: pqcv1alpha1.SecureSignPQCSpec{
+			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Rekor: pqcv1alpha1.RekorSpec{Enabled: new(false)},
+		},
 	}
 }
 

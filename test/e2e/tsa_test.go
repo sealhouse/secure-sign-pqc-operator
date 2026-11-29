@@ -280,6 +280,7 @@ func TestCARotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	takeLogKey(keys, cr.Name)
 	want := []string{
 		controller.TSAIntermediateSecretName(cr.Name, 2, 2),
 		controller.TSARootSecretName(cr.Name, 2),
@@ -432,14 +433,17 @@ func deleteInstance(t *testing.T, cr *pqcv1alpha1.SecureSignPQC) {
 	}); err != nil {
 		t.Fatalf("instance %s not deleted: %v", cr.Name, err)
 	}
-	// Keys and chain records outlive their instance on purpose; a test
-	// that recreates the instance starts from none.
+	// Keys, records and log volumes outlive their instance on purpose; a
+	// test that recreates the instance starts from none.
+	owned := client.MatchingLabels{controller.LabelInstance: cr.Name, controller.LabelManagedBy: controller.ManagedBy}
 	for _, obj := range []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}} {
-		if err := k8s.DeleteAllOf(ctx, obj, client.InNamespace(cr.Namespace),
-			client.MatchingLabels{controller.LabelInstance: cr.Name, controller.LabelManagedBy: controller.ManagedBy},
-			client.HasLabels{controller.LabelKeyRole}); err != nil {
+		err := k8s.DeleteAllOf(ctx, obj, client.InNamespace(cr.Namespace), owned, client.HasLabels{controller.LabelKeyRole})
+		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := k8s.DeleteAllOf(ctx, &corev1.PersistentVolumeClaim{}, client.InNamespace(cr.Namespace), owned); err != nil {
+		t.Fatal(err)
 	}
 }
 

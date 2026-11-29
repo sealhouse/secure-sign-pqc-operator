@@ -87,10 +87,11 @@ func NewManager(cfg *rest.Config, o Options, restart func(tuning.Settings)) (man
 		ByObject: map[client.Object]cache.ByObject{
 			// Only objects the operator labels are cached, so a cluster's
 			// other Secrets never enter its memory.
-			&corev1.Secret{}:        {Label: managed},
-			&appsv1.Deployment{}:    {Label: managed},
-			&corev1.Service{}:       {Label: managed},
-			&networkingv1.Ingress{}: {Label: managed},
+			&corev1.Secret{}:                {Label: managed},
+			&appsv1.Deployment{}:            {Label: managed},
+			&corev1.Service{}:               {Label: managed},
+			&networkingv1.Ingress{}:         {Label: managed},
+			&corev1.PersistentVolumeClaim{}: {Label: managed},
 			// The tuning and metrics CA ConfigMaps in the operator's
 			// namespace; elsewhere the chain records and trusted roots.
 			&corev1.ConfigMap{}: {Namespaces: map[string]cache.Config{

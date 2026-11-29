@@ -187,6 +187,10 @@ var rootLoaders = []rootLoader{
 		records, err := r.listChainRecords(ctx, cr, tsaCA, nil)
 		return componentRecords{tsaCA, records}, err
 	}},
+	{logRecords(nil).component(), func(ctx context.Context, r *SecureSignPQCReconciler, cr *pqcv1alpha1.SecureSignPQC) (rootPart, error) {
+		records, err := r.listLogRecords(ctx, cr)
+		return logRecords(records), err
+	}},
 }
 
 // rootParts is every loader's part, with own in place of its component's:
