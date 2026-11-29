@@ -248,7 +248,7 @@ Secret; it creates both again if the API returns.
 |---|---|
 | `make test` | Unit and envtest suites, in FIPS 140-3 only mode |
 | `make test-resilience` | API server fault tests through Toxiproxy |
-| `make lint` | golangci-lint |
+| `make lint` | golangci-lint, and `check-pins`: each version's `NGINX_IMAGE` is ci's `HI_NGINX` |
 | `make docker-build` | Builds and smoke tests the image and pushes it to the local registry, using the `ci` repository checked out next to this one |
 
 `make help` lists the rest. CI runs from the shared workflows in
