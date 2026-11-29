@@ -121,8 +121,18 @@ upgrade-run:
 	KUBECONFIG="$(E2E_KUBECONFIG)" KUBE_CONTEXT=$(E2E_CONTEXT) "$(CI_DIR)/hack/scc-namespace.sh" $(UPGRADE_NAMESPACE)
 	$(MAKE) --no-print-directory e2e-run
 
+# Every version's NGINX_IMAGE must be HI_NGINX in ci's images.lock, without its tag.
+.PHONY: check-pins
+check-pins: ## Check versions/*/images.env against ci's images.lock.
+	@want="$$(sed -n 's/^HI_NGINX=//p' "$(CI_DIR)/images.lock" | sed -E 's|:[^:/@]*@|@|')"; \
+	  [ -n "$$want" ] || { echo "$(CI_DIR)/images.lock has no HI_NGINX" >&2; exit 1; }; \
+	  for f in versions/*/images.env; do \
+	    got="$$(sed -n 's/^NGINX_IMAGE=//p' "$$f")"; \
+	    [ "$$got" = "$$want" ] || { echo "$$f NGINX_IMAGE $$got is not HI_NGINX $$want" >&2; exit 1; }; \
+	  done
+
 .PHONY: lint
-lint: golangci-lint ## Run golangci-lint linter
+lint: golangci-lint check-pins ## Run golangci-lint linter
 	"$(GOLANGCI_LINT)" run
 	cd tools/bundle && "$(GOLANGCI_LINT)" run
 
