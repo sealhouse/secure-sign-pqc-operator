@@ -123,6 +123,7 @@ func TestTimestamp(t *testing.T) {
 				// MicroShift has no cluster ingress domain to default the host from.
 				Ingress: pqcv1alpha1.IngressSpec{Enabled: true, Host: "e2e-tsa." + namespace + ".example.test"},
 			},
+			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},
 	}
 	deleteInstance(t, cr)
@@ -205,7 +206,10 @@ func TestCARotation(t *testing.T) {
 	ctx := t.Context()
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "e2e-rotate",
-		Spec: pqcv1alpha1.SecureSignPQCSpec{Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}},
+		Spec: pqcv1alpha1.SecureSignPQCSpec{
+			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
+		},
 	}
 	deleteInstance(t, cr)
 	if err := k8s.Create(ctx, cr); err != nil {

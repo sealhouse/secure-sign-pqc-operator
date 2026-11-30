@@ -54,7 +54,10 @@ func TestOperandImageFromCSV(t *testing.T) {
 
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "related-image",
-		Spec: pqcv1alpha1.SecureSignPQCSpec{Version: v2_0.Version, Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}},
+		Spec: pqcv1alpha1.SecureSignPQCSpec{
+			Version: v2_0.Version, Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
+		},
 	}
 	deleteInstance(t, cr)
 	if err := k8s.Create(ctx, cr); err != nil {
