@@ -101,7 +101,10 @@ func installUpgrade(ctx context.Context) error {
 
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: u.instance.Namespace, Name: u.instance.Name,
-		Spec: pqcv1alpha1.SecureSignPQCSpec{Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}},
+		Spec: pqcv1alpha1.SecureSignPQCSpec{
+			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
+		},
 	}
 	if err := k8s.Create(ctx, cr); err != nil {
 		return err
@@ -178,6 +181,7 @@ func createNonDefault(ctx context.Context, t *nonDefaultUpgrade) (*pqcv1alpha1.S
 		"spec": map[string]any{
 			"version": "2.0",
 			"fulcio":  map[string]any{"enabled": true},
+			"rekor":   map[string]any{"storage": map[string]any{"size": logStorageSize}},
 			"tsa": map[string]any{"signing": map[string]any{
 				"algorithm":        string(nonDefaultAlgorithm),
 				"signerGeneration": int64(nonDefaultGeneration),

@@ -111,6 +111,7 @@ func TestSoak(t *testing.T) {
 			Version: "2.0",
 			Fulcio:  pqcv1alpha1.FulcioSpec{Enabled: true},
 			TSA:     pqcv1alpha1.TSASpec{Signing: pqcv1alpha1.SigningSpec{Algorithm: pqcv1alpha1.MLDSA65}},
+			Rekor:   pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},
 	}
 	deleteInstance(t, cr)

@@ -45,6 +45,7 @@ func TestIdentityLog(t *testing.T) {
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
 			Version: "2.0",
 			Rekor: pqcv1alpha1.RekorSpec{
+				Storage: logStorage,
 				Ingress: pqcv1alpha1.IngressSpec{Enabled: true, Host: "e2e-log." + namespace + ".example.test"},
 			},
 		},
