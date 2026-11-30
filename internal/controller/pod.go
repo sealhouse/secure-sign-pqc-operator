@@ -27,7 +27,11 @@ func applyPodOptions(pod *corev1ac.PodSpecApplyConfiguration, container *corev1a
 		rac.WithLimits(res.Limits)
 	}
 	container.WithResources(rac)
+	return applyScheduling(pod, o)
+}
 
+// applyScheduling sets where the pod may run from o.
+func applyScheduling(pod *corev1ac.PodSpecApplyConfiguration, o pqcv1alpha1.PodOptions) error {
 	if len(o.NodeSelector) > 0 {
 		pod.WithNodeSelector(o.NodeSelector)
 	}

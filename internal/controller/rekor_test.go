@@ -14,6 +14,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/utils/ptr"
@@ -54,13 +56,16 @@ func testLogRecord(t *testing.T, shard int32, origin string) logRecord {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return logRecord{shard: shard, origin: origin, pub: k.PublicKey(), validFrom: time.Unix(1_800_000_000, 0), logID: pki.LogID(origin, k.PublicKey())}
+	return logRecord{
+		shard: shard, name: RekorLogName("demo", shard), origin: origin, baseURL: "http://" + origin,
+		pub: k.PublicKey(), validFrom: time.Unix(1_800_000_000, 0), logID: pki.LogID(origin, k.PublicKey()),
+	}
 }
 
 func TestRekorDeployment(t *testing.T) {
 	cr := testInstance()
 	rec := testLogRecord(t, 1, "demo-rekor-1.ns.svc")
-	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on")
+	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +118,50 @@ func TestRekorDeployment(t *testing.T) {
 	}
 }
 
+// A frozen shard runs nginx alone, with no key, serving its final
+// checkpoint from its log record.
+func TestRekorFrozenDeployment(t *testing.T) {
+	cr := testInstance()
+	cr.Spec.Rekor.NodeSelector = map[string]string{"disk": "ssd"}
+	rec := testLogRecord(t, 1, "demo-rekor-1.ns.svc")
+	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := d.Spec.Template.Spec
+	if len(pod.Containers) != 1 || *pod.Containers[0].Image != "nginx@sha256:2" {
+		t.Fatalf("containers %v, want nginx alone", pod.Containers)
+	}
+	if args := pod.Containers[0].Args; !slices.Contains(args, rekorConfigPath+"/"+rekorNginxFrozenConfKey) {
+		t.Errorf("nginx args %v, want the frozen configuration", args)
+	}
+	if pod.NodeSelector["disk"] != "ssd" {
+		t.Error("nodeSelector not applied")
+	}
+	var record bool
+	for _, v := range pod.Volumes {
+		if v.Secret != nil {
+			t.Errorf("frozen shard mounts Secret %s", *v.Secret.SecretName)
+		}
+		if c := v.ConfigMap; c != nil && *c.Name == rec.name {
+			record = ptr.Deref(c.Optional, false) && len(c.Items) == 1 && *c.Items[0].Key == logCheckpointKey
+		}
+	}
+	if !record {
+		t.Errorf("volumes %v: want the log record's checkpoint, optional until it is signed", pod.Volumes)
+	}
+	for _, m := range pod.Containers[0].VolumeMounts {
+		if !ptr.Deref(m.ReadOnly, false) && *m.Name != "nginx-tmp" {
+			t.Errorf("frozen nginx mounts %s read-write", *m.Name)
+		}
+	}
+}
+
 func TestRekorPodOptionsApplyToServer(t *testing.T) {
 	cr := testInstance()
 	cr.Spec.Rekor.NodeSelector = map[string]string{"disk": "ssd"}
 	cr.Spec.Rekor.Resources = &pqcv1alpha1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resourceQuantity("2Gi")}}
-	d, err := rekorDeployment(cr, testLogRecord(t, 1, "o"), "k", "r@sha256:1", "n@sha256:2", "auto")
+	d, err := rekorDeployment(cr, testLogRecord(t, 1, "o"), "k", "r@sha256:1", "n@sha256:2", "auto", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,16 +178,27 @@ func TestRekorPodOptionsApplyToServer(t *testing.T) {
 }
 
 func TestRekorNginxConf(t *testing.T) {
-	for _, want := range []string{
+	common := []string{
 		"root " + rekorLogDir + ";",
 		`location ~ /\. {`,
-		"proxy_pass http://127.0.0.1:3000;",
+		"location = /api/v2/checkpoint {",
+		"location /api/v2/tile/ {",
 		"listen 8080;",
 		"pid /tmp/nginx.pid;",
-	} {
-		if !strings.Contains(rekorNginxConf, want) {
+	}
+	for _, want := range append(common, "location = /api/v2/log/entries {\n      client_max_body_size 4m;\n      proxy_pass http://127.0.0.1:3000;") {
+		if !strings.Contains(rekorNginxConf(false), want) {
 			t.Errorf("nginx.conf lacks %q", want)
 		}
+	}
+	frozen := rekorNginxConf(true)
+	for _, want := range append(common, "return 405 ", "root "+rekorRecordPath+";", "try_files /checkpoint @volume_checkpoint;") {
+		if !strings.Contains(frozen, want) {
+			t.Errorf("frozen nginx.conf lacks %q", want)
+		}
+	}
+	if strings.Contains(frozen, "proxy_pass") {
+		t.Error("frozen nginx.conf passes requests to a rekor-server it has not got")
 	}
 }
 
@@ -169,6 +224,10 @@ func TestRekorPVC(t *testing.T) {
 func TestLogRecordsInTrustedRoot(t *testing.T) {
 	cr := testInstance()
 	older, newer := testLogRecord(t, 1, "demo-rekor-1.ns.svc"), testLogRecord(t, 2, "demo-rekor-2.ns.svc")
+	if listsLogs([]logRecord{newer, older})(&prototrustroot.TrustedRoot{}) {
+		t.Error("listsLogs accepts an empty trusted root")
+	}
+	older.validTo = time.Unix(1_800_000_600, 0)
 	raw, err := trustedRoot(cr, []rootPart{logRecords{newer, older}})
 	if err != nil {
 		t.Fatal(err)
@@ -194,24 +253,191 @@ func TestLogRecordsInTrustedRoot(t *testing.T) {
 			t.Errorf("log %d starts %v, want %v", i, l.GetPublicKey().GetValidFor().GetStart().AsTime(), rec.validFrom)
 		}
 	}
-	if !listsLog(newer.logID)(&tr) || listsLog([]byte("other"))(&tr) {
-		t.Error("listsLog")
+	if end := logs[0].GetPublicKey().GetValidFor().GetEnd(); end == nil || !end.AsTime().Equal(older.validTo) {
+		t.Errorf("frozen log ends %v, want %v", end, older.validTo)
+	}
+	if logs[1].GetPublicKey().GetValidFor().GetEnd() != nil {
+		t.Error("the open log has an end")
+	}
+	if !listsLogs([]logRecord{newer, older})(&tr) {
+		t.Error("listsLogs rejects the trusted root built from the records")
+	}
+	unfrozen := older
+	unfrozen.validTo = time.Time{}
+	raw, _ = trustedRoot(cr, []rootPart{logRecords{newer, unfrozen}})
+	var open prototrustroot.TrustedRoot
+	if err := protojson.Unmarshal(raw, &open); err != nil {
+		t.Fatal(err)
+	}
+	if listsLogs([]logRecord{newer, older})(&open) {
+		t.Error("listsLogs accepts a frozen shard listed without its end")
+	}
+}
+
+func TestDecodeLogRecordValidTo(t *testing.T) {
+	k, _, err := pki.NewLogKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pki.EncodePublicKey(k.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm := &corev1.ConfigMap{
+		Name: "demo-rekor-log-1", Labels: map[string]string{LabelShard: "1"},
+		Data: map[string]string{pki.PublicKeyPEM: string(pub), logOriginKey: "o", logValidFromKey: "2027-01-01T00:00:00Z"},
+	}
+	rec, err := decodeLogRecord(cm)
+	if err != nil || rec.frozen() {
+		t.Fatalf("open record: %v, frozen %v", err, rec.frozen())
+	}
+	cm.Data[logValidToKey] = "2027-02-01T00:00:00Z"
+	if rec, err = decodeLogRecord(cm); err != nil || !rec.validTo.Equal(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("frozen record: %v, valid to %v", err, rec.validTo)
+	}
+	cm.Data[logValidToKey] = "soon"
+	if _, err := decodeLogRecord(cm); err == nil {
+		t.Error("a malformed valid-to was accepted")
+	}
+}
+
+func TestDecodeLogRecordURL(t *testing.T) {
+	k, _, err := pki.NewLogKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pki.EncodePublicKey(k.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm := &corev1.ConfigMap{
+		Name: "demo-rekor-log-1", Labels: map[string]string{LabelShard: "1"},
+		Data: map[string]string{pki.PublicKeyPEM: string(pub), logOriginKey: "log.example.com", logValidFromKey: "2027-01-01T00:00:00Z"},
+	}
+	if rec, err := decodeLogRecord(cm); err != nil || rec.url() != "http://log.example.com" {
+		t.Fatalf("record without url: %v, url %q", err, rec.url())
+	}
+	cm.Data[logURLKey] = "https://log.example.com"
+	if rec, err := decodeLogRecord(cm); err != nil || rec.url() != "https://log.example.com" {
+		t.Fatalf("record with url: %v, url %q", err, rec.url())
+	}
+	for _, bad := range []string{"https://other.example.com", "https://log.example.com/api", "://"} {
+		cm.Data[logURLKey] = bad
+		if _, err := decodeLogRecord(cm); err == nil {
+			t.Errorf("url %q accepted for origin log.example.com", bad)
+		}
+	}
+}
+
+// The Ingress that takes entries serves no reads; each shard with its own
+// host serves its reads there, and a shard with an in-cluster origin gets
+// no Ingress.
+func TestRekorIngressTargets(t *testing.T) {
+	cr := testInstance()
+	cr.Spec.Rekor.Ingress.Enabled = true
+	internal := testLogRecord(t, 1, rekorServiceHost(cr, 1))
+	frozen := testLogRecord(t, 2, "demo-rekor-2-ns.example.com")
+	frozen.validTo = time.Unix(1_800_000_600, 0)
+	newest := testLogRecord(t, 3, "demo-rekor-3-ns.example.com")
+	tgts := rekorIngressTargets(cr, []logRecord{newest, frozen, internal}, 3)
+	if len(tgts) != 3 {
+		t.Fatalf("%d Ingresses, want the write one and one per external shard", len(tgts))
+	}
+	if w := tgts[0]; w.name != RekorName(cr.Name) || w.service != RekorShardName(cr.Name, 3) ||
+		!slices.Equal(w.paths, []string{rekorEntriesPath}) || w.host != "" {
+		t.Errorf("write Ingress %+v", w)
+	}
+	for i, l := range []logRecord{frozen, newest} {
+		tgt := tgts[1+i]
+		if tgt.name != RekorShardName(cr.Name, l.shard) || tgt.service != tgt.name || tgt.host != l.origin || len(tgt.paths) != 0 {
+			t.Errorf("shard %d Ingress %+v", l.shard, tgt)
+		}
+	}
+	ing := renderIngress(cr, tgts[0], "rekor.example.com", false)
+	if paths := ing.Spec.Rules[0].HTTP.Paths; len(paths) != 1 || *paths[0].Path != rekorEntriesPath {
+		t.Errorf("write Ingress paths %v", paths)
+	}
+}
+
+func TestPlanShards(t *testing.T) {
+	one, two := testLogRecord(t, 1, "o1"), testLogRecord(t, 2, "o2")
+	frozenOne := one
+	frozenOne.validTo = time.Unix(1_800_000_600, 0)
+	for name, tc := range map[string]struct {
+		records []logRecord
+		want    int32
+		plan    shardPlan
+	}{
+		"first shard":            {nil, 1, shardPlan{want: 1, newest: 1}},
+		"first shard, raised":    {nil, 3, shardPlan{want: 3, newest: 3}},
+		"steady":                 {[]logRecord{one}, 1, shardPlan{want: 1, newest: 1}},
+		"raise":                  {[]logRecord{one}, 2, shardPlan{want: 2, newest: 2}},
+		"raise past a number":    {[]logRecord{one}, 4, shardPlan{want: 4, newest: 4}},
+		"rotating":               {[]logRecord{two, one}, 2, shardPlan{want: 2, newest: 2}},
+		"raise while rotating":   {[]logRecord{two, one}, 3, shardPlan{want: 3, newest: 2, held: true}},
+		"raise after a rotation": {[]logRecord{two, frozenOne}, 3, shardPlan{want: 3, newest: 3}},
+	} {
+		if got := planShards(tc.records, tc.want); got != tc.plan {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.plan)
+		}
 	}
 }
 
 func TestSetRekorShards(t *testing.T) {
 	cr := testInstance()
 	rec := testLogRecord(t, 1, "o")
-	setRekorShards(cr, []logRecord{rec}, false)
-	if s := cr.Status.Rekor.Shards; len(s) != 1 || s[0].Stage != pqcv1alpha1.KeyPending {
+	setRekorShards(cr, []logRecord{rec}, 1, false)
+	if s := cr.Status.Rekor.Shards; len(s) != 1 || s[0].Stage != pqcv1alpha1.ShardPending {
 		t.Fatalf("before rollout %+v", s)
 	}
-	setRekorShards(cr, []logRecord{rec}, true)
-	if s := cr.Status.Rekor.Shards[0]; s.Stage != pqcv1alpha1.KeyActive || s.URL != "http://o" || s.Algorithm != pqcv1alpha1.MLDSA44 {
+	setRekorShards(cr, []logRecord{rec}, 1, true)
+	if s := cr.Status.Rekor.Shards[0]; s.Stage != pqcv1alpha1.ShardActive || s.URL != "http://o" || s.Algorithm != pqcv1alpha1.MLDSA44 {
 		t.Fatalf("available %+v", s)
 	}
-	setRekorShards(cr, []logRecord{rec}, false)
-	if s := cr.Status.Rekor.Shards[0]; s.Stage != pqcv1alpha1.KeyActive {
+	setRekorShards(cr, []logRecord{rec}, 1, false)
+	if s := cr.Status.Rekor.Shards[0]; s.Stage != pqcv1alpha1.ShardActive {
 		t.Errorf("a restarting shard went back to %s", s.Stage)
+	}
+
+	next := testLogRecord(t, 2, "o2")
+	setRekorShards(cr, []logRecord{next, rec}, 1, true)
+	if s := cr.Status.Rekor.Shards; s[0].Stage != pqcv1alpha1.ShardPending || s[1].Stage != pqcv1alpha1.ShardActive {
+		t.Fatalf("new shard rolling out %+v", s)
+	}
+	setRekorShards(cr, []logRecord{next, rec}, 2, true)
+	if s := cr.Status.Rekor.Shards; s[0].Stage != pqcv1alpha1.ShardActive || s[1].Stage != pqcv1alpha1.ShardActive || s[1].ValidTo != nil {
+		t.Fatalf("old shard freezing %+v", s)
+	}
+	rec.validTo = time.Unix(1_800_000_600, 0)
+	setRekorShards(cr, []logRecord{next, rec}, 2, true)
+	if s := cr.Status.Rekor.Shards[1]; s.Stage != pqcv1alpha1.ShardFrozen || s.ValidTo == nil || !s.ValidTo.Time.Equal(rec.validTo) {
+		t.Errorf("frozen shard %+v", s)
+	}
+}
+
+func TestSetShardRotation(t *testing.T) {
+	one, two := testLogRecord(t, 1, "o1"), testLogRecord(t, 2, "o2")
+	frozenOne := one
+	frozenOne.validTo = time.Unix(1_800_000_600, 0)
+	r := &SecureSignPQCReconciler{}
+	for name, tc := range map[string]struct {
+		plan    shardPlan
+		records []logRecord
+		writer  int32
+		status  metav1.ConditionStatus
+		reason  string
+	}{
+		"one shard":          {shardPlan{want: 1, newest: 1}, []logRecord{one}, 1, metav1.ConditionFalse, "NoRotation"},
+		"new shard starting": {shardPlan{want: 2, newest: 2}, []logRecord{two, one}, 1, metav1.ConditionTrue, "RollingOut"},
+		"old shard freezing": {shardPlan{want: 2, newest: 2}, []logRecord{two, one}, 2, metav1.ConditionTrue, "RollingOut"},
+		"rotated":            {shardPlan{want: 2, newest: 2}, []logRecord{two, frozenOne}, 2, metav1.ConditionFalse, "NoRotation"},
+		"held":               {shardPlan{want: 3, newest: 2, held: true}, []logRecord{two, one}, 2, metav1.ConditionTrue, "RotationHeld"},
+	} {
+		cr := testInstance()
+		r.setShardRotation(cr, tc.plan, tc.records, tc.writer)
+		c := meta.FindStatusCondition(cr.Status.Conditions, pqcv1alpha1.ConditionRekorShardRotation)
+		if c == nil || c.Status != tc.status || c.Reason != tc.reason {
+			t.Errorf("%s: %+v, want %s %s", name, c, tc.status, tc.reason)
+		}
 	}
 }

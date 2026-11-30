@@ -366,19 +366,25 @@ func checkIngress(t *testing.T, ctx context.Context, cr *pqcv1alpha1.SecureSignP
 	if len(ing.Spec.Rules) != 1 || ing.Spec.Rules[0].Host != host {
 		t.Fatalf("Ingress rules %+v", ing.Spec.Rules)
 	}
-	if !openshift {
-		return
+	if openshift {
+		checkRoute(t, ctx, &ing)
 	}
+}
+
+// checkRoute checks that the router admitted the Route made from ing,
+// with edge TLS.
+func checkRoute(t *testing.T, ctx context.Context, ing *networkingv1.Ingress) {
+	t.Helper()
 	var termination string
 	if err := poll(ctx, 2*time.Minute, func() (bool, error) {
 		var routes unstructured.UnstructuredList
 		routes.SetAPIVersion("route.openshift.io/v1")
 		routes.SetKind("RouteList")
-		if err := k8s.List(ctx, &routes, client.InNamespace(namespace)); err != nil {
+		if err := k8s.List(ctx, &routes, client.InNamespace(ing.Namespace)); err != nil {
 			return false, err
 		}
 		for _, r := range routes.Items {
-			if !metav1.IsControlledBy(&r, &ing) {
+			if !metav1.IsControlledBy(&r, ing) {
 				continue
 			}
 			termination, _, _ = unstructured.NestedString(r.Object, "spec", "tls", "termination")
