@@ -394,20 +394,27 @@ func (r *SecureSignPQCReconciler) retireCAs(ctx context.Context, c caComponent, 
 	return nil
 }
 
+// Reasons of the rotation conditions.
+const (
+	reasonNoRotation   = "NoRotation"
+	reasonRollingOut   = "RollingOut"
+	reasonRotationHeld = "RotationHeld"
+)
+
 // setRotation sets c's rotation condition, recording an event when a raise
 // starts to wait for the rotation in progress.
 func (r *SecureSignPQCReconciler) setRotation(cr *pqcv1alpha1.SecureSignPQC, c caComponent, st *caState) {
-	cond := metav1.Condition{Type: c.rotationCondition, Status: metav1.ConditionFalse, Reason: "NoRotation",
+	cond := metav1.Condition{Type: c.rotationCondition, Status: metav1.ConditionFalse, Reason: reasonNoRotation,
 		Message: fmt.Sprintf("%s intermediate %s is the only CA in use", c.title, st.target.gen)}
 	switch {
 	case st.held:
-		cond.Status, cond.Reason = metav1.ConditionTrue, "RotationHeld"
+		cond.Status, cond.Reason = metav1.ConditionTrue, reasonRotationHeld
 		cond.Message = fmt.Sprintf("%s CA %s waits for the rotation to %s to finish rolling out", c.title, st.want, st.target.gen)
 	case st.rotating():
-		cond.Status, cond.Reason = metav1.ConditionTrue, "RollingOut"
+		cond.Status, cond.Reason = metav1.ConditionTrue, reasonRollingOut
 		cond.Message = fmt.Sprintf("%s CA %s is rolling out; the previous CA retires once no pod uses it", c.title, st.target.gen)
 	}
-	if old := meta.FindStatusCondition(cr.Status.Conditions, cond.Type); cond.Reason == "RotationHeld" && (old == nil || old.Reason != cond.Reason) && r.Recorder != nil {
+	if old := meta.FindStatusCondition(cr.Status.Conditions, cond.Type); cond.Reason == reasonRotationHeld && (old == nil || old.Reason != cond.Reason) && r.Recorder != nil {
 		r.Recorder.Eventf(cr, nil, corev1.EventTypeWarning, cond.Reason, "RotateCA", "%s", cond.Message)
 	}
 	setCondition(cr, cond)

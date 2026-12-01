@@ -1012,8 +1012,23 @@ spec:
                     type: boolean
                   ingress:
                     default: {}
-                    description: ingress exposes the identity log outside the cluster.
+                    description: |-
+                      ingress exposes the identity log outside the cluster: one host takes
+                      entries for the shard that accepts them, and each shard serves its
+                      checkpoint and tiles on its own host, its origin. A shard created
+                      before ingress was enabled keeps its in-cluster origin and gets no
+                      host of its own; the next shard does.
                     properties:
+                      domain:
+                        description: |-
+                          domain is the domain of the log's hosts: <name>-rekor-<namespace>
+                          takes entries, and <name>-rekor-<shard>-<namespace> serves a shard.
+                          Without one, OpenShift uses its cluster ingress domain. A change
+                          moves the host that takes entries and applies to shards created
+                          after it.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                        type: string
                       enabled:
                         description: enabled creates the Ingress. It cannot be turned
                           off again.
@@ -1033,6 +1048,14 @@ spec:
                           controller or router shard. They cannot be changed once set.
                         maxProperties: 32
                         type: object
+                      tlsSecretName:
+                        description: |-
+                          tlsSecretName is a kubernetes.io/tls Secret in the instance's
+                          namespace whose certificate covers the Ingress's hosts. Without one,
+                          OpenShift serves the router's default certificate and elsewhere the
+                          Ingress serves plain HTTP.
+                        maxLength: 253
+                        type: string
                     type: object
                     x-kubernetes-validations:
                     - message: ingress cannot be disabled
@@ -1076,6 +1099,18 @@ spec:
                           with.
                         type: object
                     type: object
+                  shard:
+                    default: 1
+                    description: |-
+                      shard selects the shard that accepts entries. Raising it starts a new
+                      shard; the one before it freezes, serving reads only, once the new
+                      one accepts entries. A raise during a rotation waits for it to finish.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: shard may not decrease
+                      rule: self >= oldSelf
                   storage:
                     default: {}
                     description: storage is the volume each log shard keeps its entries
@@ -2277,6 +2312,14 @@ spec:
                           controller or router shard. They cannot be changed once set.
                         maxProperties: 32
                         type: object
+                      tlsSecretName:
+                        description: |-
+                          tlsSecretName is a kubernetes.io/tls Secret in the instance's
+                          namespace whose certificate covers the Ingress's hosts. Without one,
+                          OpenShift serves the router's default certificate and elsewhere the
+                          Ingress serves plain HTTP.
+                        maxLength: 253
+                        type: string
                     type: object
                     x-kubernetes-validations:
                     - message: ingress cannot be disabled
@@ -2734,8 +2777,9 @@ spec:
                 properties:
                   externalURL:
                     description: |-
-                      externalURL is its base URL through its Ingress, when
-                      spec.rekor.ingress is enabled.
+                      externalURL is the base URL that takes entries through the Ingress,
+                      when spec.rekor.ingress is enabled. It serves no reads: each shard's
+                      url does.
                     type: string
                   shards:
                     description: shards are the log's shards, newest first.
@@ -2766,20 +2810,29 @@ spec:
                           format: int32
                           type: integer
                         stage:
-                          description: stage is Pending until the shard accepts entries,
-                            then Active.
+                          description: |-
+                            stage is Pending until the shard accepts entries, then Active, then
+                            Frozen once a newer shard has replaced it.
                           enum:
                           - Pending
                           - Active
-                          - Retired
+                          - Frozen
                           type: string
                         url:
-                          description: url is the shard's in-cluster base URL, as
-                            the trusted root lists it.
+                          description: |-
+                            url is the shard's base URL, as the trusted root lists it: its own
+                            external host, or its in-cluster Service.
                           type: string
                         validFrom:
                           description: validFrom is the start of the shard's validity
                             in the trusted root.
+                          format: date-time
+                          type: string
+                        validTo:
+                          description: |-
+                            validTo is the end of a frozen shard's validity in the trusted root,
+                            set once its writer has stopped. Its final checkpoint is signed at
+                            this time; an earlier one may not be its last.
                           format: date-time
                           type: string
                       required:

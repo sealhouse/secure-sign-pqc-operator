@@ -65,6 +65,8 @@ type Options struct {
 	// Registry receives the pqc_operator_config metric; nil means the
 	// controller-runtime registry.
 	Registry prometheus.Registerer
+	// ReadCheckpoint fetches a Rekor shard's checkpoint; nil is HTTP.
+	ReadCheckpoint func(ctx context.Context, url string) ([]byte, error)
 }
 
 // NewManager builds the manager and registers everything on it. restart
@@ -152,6 +154,8 @@ func NewManager(cfg *rest.Config, o Options, restart func(tuning.Settings)) (man
 		Profiles:  o.Profiles,
 		Settings:  live,
 		Failures:  failures,
+
+		ReadCheckpoint: o.ReadCheckpoint,
 	}).SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("controller: %w", err)
 	}

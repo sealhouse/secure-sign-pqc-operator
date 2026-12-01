@@ -14,12 +14,13 @@ channel, and the API may change.
 
 The Rekor identity log is on by default. `spec.rekor.enabled: false` leaves
 it out, but only when the instance is created; once on it cannot be turned
-off. On, the instance gets one log shard, numbered 1:
+off. On, the instance gets a log shard, numbered by `spec.rekor.shard` (1
+by default), and each shard has:
 
 - An ML-DSA-44 checkpoint key in the Secret `<name>-rekor-key-<n>`, a bare
   key with no certificate: signed notes define ML-DSA-44 only. The public
-  key, the shard's checkpoint origin and the start of its validity are kept
-  in the ConfigMap `<name>-rekor-log-<n>`. The trusted root lists the shard
+  key, the shard's checkpoint origin and base URL and the start of its
+  validity are kept in the ConfigMap `<name>-rekor-log-<n>`. The trusted root lists the shard
   under its log ID, the SHA-256 of its origin and key, before the shard's
   server starts, so no entry is written that clients cannot verify. A
   restored key Secret needs the labels `app.kubernetes.io/instance: <name>`,
@@ -38,25 +39,66 @@ off. On, the instance gets one log shard, numbered 1:
   `StoragePending`.
 - A Deployment `<name>-rekor-<n>` with one pod, replaced rather than rolled
   so only one server writes the log: rekor-server in identity mode, and an
-  nginx sidecar that serves the checkpoint and tiles from the volume
-  read-only and passes `/api/` to rekor-server. A ClusterIP Service of the
-  same name serves both on port 80, at the URL in `status.rekor.url`. The
-  host of that URL is the shard's checkpoint origin, which is how Sigstore
-  clients find a log's origin, so it is fixed when the shard is created.
+  nginx sidecar that serves the C2SP tlog-tiles read path,
+  `/api/v2/checkpoint` and `/api/v2/tile/...`, from the volume read-only
+  and passes `/api/v2/log/entries` to rekor-server. A ClusterIP Service of
+  the same name serves both on port 80; the shard that accepts entries is
+  at `status.rekor.url`.
+- A base URL, the one the trusted root lists, whose host is the shard's
+  checkpoint origin, which is how Sigstore clients find a log's origin, so
+  both are fixed when the shard is created. With `spec.rekor.ingress`
+  enabled it is the shard's own host over TLS,
+  `<name>-rekor-<n>-<namespace>.<domain>`, and an Ingress
+  `<name>-rekor-<n>` serves the shard there.
+  Otherwise it is the shard's Service, in-cluster only; a shard created
+  before the Ingress was enabled stays there, and the next one gets a host.
 - No OIDC issuers yet: entries are signed with public keys (ML-DSA-44 or
   Ed25519).
-- With `spec.rekor.ingress.enabled`, an Ingress `<name>-rekor` for the
-  shard, as for the TSA, reported by `RekorIngressReady` and at
-  `status.rekor.externalURL`.
+- With `spec.rekor.ingress.enabled`, an Ingress `<name>-rekor` at
+  `<name>-rekor-<namespace>.<domain>`, or `spec.rekor.ingress.host` if
+  set, that takes entries, `/api/v2/log/entries` only, for the shard that
+  accepts them, at `status.rekor.externalURL`. It moves between shards and
+  serves no reads, which each shard's host serves, so no cache holds one
+  shard's tiles for another. The domain is `spec.rekor.ingress.domain`, or
+  on OpenShift the cluster's ingress domain, where the router's
+  certificate covers every host. Off OpenShift `domain` and
+  `spec.rekor.ingress.tlsSecretName` are required, the certificate
+  covering every host, such as `*.<domain>`; until they are set no shard is
+  created at an external host and `Ready` has reason `IngressHostRequired`
+  or `IngressTLSRequired`. A changed domain moves the host that takes
+  entries and applies to shards created after it. `RekorIngressReady`
+  reports the Ingresses.
 - Pod options under `spec.rekor`, as for the TSA, for the rekor-server
   container (defaults 50m CPU and 128Mi memory requested, 1Gi memory
   limit).
 
-`status.rekor.shards` lists each shard with its URL, origin, log ID and
-stage. Deleting the instance leaves the key Secret, the log record and the
-volume, so an instance recreated with the same name carries on the same
-log. Rotating the checkpoint key, which starts a new shard, is not
-supported yet.
+`status.rekor.shards` lists each shard, newest first, with its URL, origin,
+log ID, validity and stage: `Pending` until it accepts entries, `Active`,
+then `Frozen`. Deleting the instance leaves every shard's key Secret, log
+record and volume, so an instance recreated with the same name carries on
+the same log.
+
+Raising `spec.rekor.shard` rotates the checkpoint key by starting a new
+shard; it cannot be lowered. The trusted root lists the new shard before
+its server starts, and the old shard keeps taking entries until the new one
+is available. Then `status.rekor.url` and the Ingress that takes entries
+move to the new shard, and the old one's pod is replaced by nginx alone,
+which refuses entries with HTTP 405 and serves its checkpoint and tiles
+from the volume, at its Service and its own host. Once rekor-server has
+stopped, the operator reads the shard's last checkpoint, signs it again
+with the shard's key at the end of its validity, and writes both to the
+log record, as `checkpoint` and `valid-to`; the trusted root then lists
+the end, which follows the shard's last entry, and nginx serves that
+final checkpoint. ML-DSA checkpoint signatures, c2sp.org/tlog-cosignature
+`subtree/v1`, cover no extension lines, so a frozen log cannot say so in
+its checkpoint as a classical one can: a checkpoint signed at or after the
+shard's end in the trusted root is its final one, and an earlier one may
+not be. The operator reads the checkpoint from the shard's Service over
+HTTP, so a NetworkPolicy in the namespace must let it. A frozen shard keeps
+its key Secret, though nothing mounts it, and its volume.
+`RekorShardRotation` is True with reason `RollingOut` until the old shard
+is frozen; a raise in that time waits, with reason `RotationHeld` and a
+Warning event, and starts once it is.
 
 Service names longer than 63 characters, such as `<name>-rekor-<n>` for a
 long instance name, keep as much of the instance name as fits, then a hash
@@ -95,8 +137,10 @@ Off, the instance runs no TSA and has no TSA conditions. On, it gets:
 - With `spec.tsa.ingress.enabled`, an Ingress for the TSA, at the URL in
   `status.tsa.externalURL`. On OpenShift the router serves it over TLS
   with its default certificate, at `<name>-<namespace>.<cluster domain>`
-  unless `spec.tsa.ingress.host` is set; elsewhere the host is required and
-  TLS is up to the ingress controller. Traffic inside the cluster is plain
+  unless `spec.tsa.ingress.host` is set; elsewhere the host is required.
+  `spec.tsa.ingress.tlsSecretName` names a `kubernetes.io/tls` Secret to
+  serve instead of the router's certificate, or off OpenShift to serve TLS
+  at all. Traffic inside the cluster is plain
   HTTP. The Ingress cannot be disabled once enabled, and the
   `TSAIngressReady` condition reports it.
 - Key rotation, each by raising a counter under `spec.tsa.signing`, which
@@ -151,7 +195,7 @@ operator derives from it stay within Kubernetes limits.
 
 `kubectl get securesignpqc -o wide` shows the version, key algorithms and
 readiness; `status.conditions` has `Ready`, `RekorReady`,
-`RekorIngressReady`, `TSAReady`, `TSAIngressReady`, `Degraded`,
+`RekorIngressReady`, `RekorShardRotation`, `TSAReady`, `TSAIngressReady`, `Degraded`,
 `TSACARotation` and `CertificatesExpiring`, which turns True, with a Warning event, when a TSA
 signer or CA certificate in use expires within the `expiry_warning` setting (90
 days by default).

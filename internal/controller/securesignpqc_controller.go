@@ -72,6 +72,9 @@ type SecureSignPQCReconciler struct {
 	Settings *tuning.Live
 	// Failures counts failed reconciles by reason; nil counts nothing.
 	Failures *prometheus.CounterVec
+	// ReadCheckpoint fetches a Rekor shard's checkpoint from its in-cluster
+	// URL; nil is a plain HTTP GET.
+	ReadCheckpoint func(ctx context.Context, url string) ([]byte, error)
 
 	mu sync.Mutex
 	// consecutiveFailures counts each instance's failed passes since its
@@ -141,23 +144,24 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				cr.Status.TSA.URL = TSAURL(&cr)
 			}
 			ready = ready && tsaReady
-			err = r.reconcileIngress(ctx, &cr, tsaIngressTarget(&cr), tsaReady, &cr.Status.TSA.ExternalURL)
+			err = r.reconcileIngress(ctx, &cr, []ingressTarget{tsaIngressTarget(&cr)}, tsaReady, &cr.Status.TSA.ExternalURL)
 		}
 	}
 
 	switch {
 	case err != nil:
 	case !cr.Spec.Rekor.IsEnabled():
-		for _, t := range []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady} {
+		for _, t := range []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady, pqcv1alpha1.ConditionRekorShardRotation} {
 			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
 		}
 	case profile.Has(versions.CapabilityRekor):
 		var ro rollout
-		ro, err = r.reconcileRekor(ctx, &cr, profile)
+		var ingresses []ingressTarget
+		ro, ingresses, err = r.reconcileRekor(ctx, &cr, profile)
 		if err == nil {
 			setComponent(&cr, pqcv1alpha1.ConditionRekorReady, ro, "identity log")
 			ready = ready && ro.available
-			err = r.reconcileIngress(ctx, &cr, rekorIngressTarget(&cr), ro.available, &cr.Status.Rekor.ExternalURL)
+			err = r.reconcileIngress(ctx, &cr, ingresses, ro.available, &cr.Status.Rekor.ExternalURL)
 		}
 	}
 

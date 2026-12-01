@@ -72,17 +72,49 @@ type RekorSpec struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
+	// shard selects the shard that accepts entries. Raising it starts a new
+	// shard; the one before it freezes, serving reads only, once the new
+	// one accepts entries. A raise during a rotation waits for it to finish.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="shard may not decrease"
+	// +optional
+	Shard int32 `json:"shard,omitempty"`
+
 	// storage is the volume each log shard keeps its entries on.
 	// +kubebuilder:default={}
 	// +optional
 	Storage RekorStorage `json:"storage,omitzero"`
 
-	// ingress exposes the identity log outside the cluster.
+	// ingress exposes the identity log outside the cluster: one host takes
+	// entries for the shard that accepts them, and each shard serves its
+	// checkpoint and tiles on its own host, its origin. A shard created
+	// before ingress was enabled keeps its in-cluster origin and gets no
+	// host of its own; the next shard does.
 	// +kubebuilder:default={}
 	// +optional
-	Ingress IngressSpec `json:"ingress,omitzero"`
+	Ingress RekorIngressSpec `json:"ingress,omitzero"`
 
 	PodOptions `json:",inline"`
+}
+
+// RekorIngressSpec is the identity log's Ingresses. Their hosts are under
+// domain: host, if set, replaces only the one that takes entries. Off
+// OpenShift, domain and tlsSecretName are required, the certificate
+// covering every host, such as *.<domain>: a shard's URL is fixed in the
+// trusted root when the shard is created. IngressSpec's rules apply.
+type RekorIngressSpec struct {
+	IngressSpec `json:",inline"`
+
+	// domain is the domain of the log's hosts: <name>-rekor-<namespace>
+	// takes entries, and <name>-rekor-<shard>-<namespace> serves a shard.
+	// Without one, OpenShift uses its cluster ingress domain. A change
+	// moves the host that takes entries and applies to shards created
+	// after it.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
+	// +optional
+	Domain string `json:"domain,omitempty"`
 }
 
 // IsEnabled reports whether the identity log is deployed: unset is on.
@@ -265,6 +297,14 @@ type IngressSpec struct {
 	// +kubebuilder:validation:MaxProperties=32
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// tlsSecretName is a kubernetes.io/tls Secret in the instance's
+	// namespace whose certificate covers the Ingress's hosts. Without one,
+	// OpenShift serves the router's default certificate and elsewhere the
+	// Ingress serves plain HTTP.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	TLSSecretName string `json:"tlsSecretName,omitempty"`
 }
 
 // KeyStage is where a signing key is in its life.
@@ -379,6 +419,21 @@ type TSAStatus struct {
 	Signers []KeyStatus `json:"signers,omitempty"`
 }
 
+// ShardStage is where a shard of the identity log is in its life.
+// +kubebuilder:validation:Enum=Pending;Active;Frozen
+type ShardStage string
+
+const (
+	// ShardPending is a shard that does not accept entries yet.
+	ShardPending ShardStage = "Pending"
+	// ShardActive is a shard that accepts entries, or a shard being frozen
+	// whose writer has not stopped yet.
+	ShardActive ShardStage = "Active"
+	// ShardFrozen is a shard that accepts no more entries. It serves its
+	// tiles and a final checkpoint signed at the end of its validity.
+	ShardFrozen ShardStage = "Frozen"
+)
+
 // ShardStatus describes one shard of the identity log: a log with its own
 // checkpoint key.
 type ShardStatus struct {
@@ -386,7 +441,8 @@ type ShardStatus struct {
 	// +required
 	Shard int32 `json:"shard"`
 
-	// url is the shard's in-cluster base URL, as the trusted root lists it.
+	// url is the shard's base URL, as the trusted root lists it: its own
+	// external host, or its in-cluster Service.
 	// +required
 	URL string `json:"url"`
 
@@ -407,9 +463,16 @@ type ShardStatus struct {
 	// +required
 	ValidFrom metav1.Time `json:"validFrom"`
 
-	// stage is Pending until the shard accepts entries, then Active.
+	// validTo is the end of a frozen shard's validity in the trusted root,
+	// set once its writer has stopped. Its final checkpoint is signed at
+	// this time; an earlier one may not be its last.
+	// +optional
+	ValidTo *metav1.Time `json:"validTo,omitempty"`
+
+	// stage is Pending until the shard accepts entries, then Active, then
+	// Frozen once a newer shard has replaced it.
 	// +required
-	Stage KeyStage `json:"stage"`
+	Stage ShardStage `json:"stage"`
 }
 
 // RekorStatus reports the identity log's endpoints and shards.
@@ -418,8 +481,9 @@ type RekorStatus struct {
 	// +optional
 	URL string `json:"url,omitempty"`
 
-	// externalURL is its base URL through its Ingress, when
-	// spec.rekor.ingress is enabled.
+	// externalURL is the base URL that takes entries through the Ingress,
+	// when spec.rekor.ingress is enabled. It serves no reads: each shard's
+	// url does.
 	// +optional
 	ExternalURL string `json:"externalURL,omitempty"`
 
@@ -453,6 +517,10 @@ const (
 	// ConditionRekorIngressReady is True when the Rekor Ingress is applied;
 	// it is absent unless spec.rekor.ingress is enabled.
 	ConditionRekorIngressReady = "RekorIngressReady"
+	// ConditionRekorShardRotation is True while a new shard rolls out and
+	// the one before it freezes, with reason RotationHeld when a further
+	// raise waits for it.
+	ConditionRekorShardRotation = "RekorShardRotation"
 )
 
 // FIPSAnnotation on a SecureSignPQC sets the FIPS 140-3 mode of its
