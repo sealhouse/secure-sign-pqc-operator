@@ -80,6 +80,9 @@ var (
 	// openshift is set when the cluster has real SCC admission (MicroShift,
 	// OpenShift) rather than the kind emulation.
 	openshift bool
+	// clusterIssuer is the cluster's service account issuer, which every
+	// instance's Fulcio trusts.
+	clusterIssuer pqcv1alpha1.OIDCIssuer
 )
 
 func TestMain(m *testing.M) {
@@ -87,7 +90,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "e2e setup:", err)
 		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := removeIssuerAccess(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "e2e teardown:", err)
+	}
+	os.Exit(code)
 }
 
 func setup() error {
@@ -128,6 +135,9 @@ func setup() error {
 		if _, err := sccUID(ctx, ns); err != nil {
 			return fmt.Errorf("%w (run ci/hack/scc-namespace.sh %s)", err, ns)
 		}
+	}
+	if clusterIssuer, err = setupClusterIssuer(ctx); err != nil {
+		return fmt.Errorf("cluster OIDC issuer: %w", err)
 	}
 	if published.PreviousCSV != "" {
 		return installUpgrade(ctx)

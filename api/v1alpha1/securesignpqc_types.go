@@ -44,7 +44,7 @@ type SecureSignPQCSpec struct {
 	// +required
 	Version string `json:"version"`
 
-	// fulcio enables certificate signing: Fulcio and the timestamp
+	// fulcio configures certificate signing: Fulcio and the timestamp
 	// authority that dates the signatures its short-lived certificates make.
 	// +kubebuilder:default={}
 	// +optional
@@ -136,13 +136,116 @@ type RekorStorage struct {
 	StorageClassName string `json:"storageClassName,omitempty"`
 }
 
-// FulcioSpec enables certificate signing.
+// FulcioSpec configures certificate signing: the Fulcio certificate
+// authority, which issues short-lived ML-DSA code-signing certificates to
+// holders of a token from one of oidcIssuers.
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.enabled) || !oldSelf.enabled || (has(self.enabled) && self.enabled)",message="fulcio cannot be disabled"
+// +kubebuilder:validation:XValidation:rule="!has(self.enabled) || !self.enabled || (has(self.oidcIssuers) && size(self.oidcIssuers) > 0)",message="oidcIssuers must list at least one issuer while fulcio is enabled"
 type FulcioSpec struct {
 	// enabled deploys Fulcio and the timestamp authority. It cannot be
 	// turned off again.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
+
+	// replicas is the number of Fulcio pods.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// signing configures Fulcio's root and intermediate CAs. The
+	// intermediate signs the certificates Fulcio issues.
+	// +kubebuilder:default={algorithm: "ML-DSA-65", intermediateGeneration: 1, rootGeneration: 1}
+	// +optional
+	Signing CASigningSpec `json:"signing,omitzero"`
+
+	// oidcIssuers are the OIDC issuers whose tokens Fulcio accepts. At
+	// least one is required while fulcio is enabled.
+	// +listType=map
+	// +listMapKey=issuerURL
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	OIDCIssuers []OIDCIssuer `json:"oidcIssuers,omitempty"`
+
+	// ingress exposes Fulcio's HTTP API outside the cluster.
+	// +kubebuilder:default={}
+	// +optional
+	Ingress IngressSpec `json:"ingress,omitzero"`
+
+	PodOptions `json:",inline"`
+}
+
+// CASigningSpec configures a component whose intermediate CA signs
+// directly, with no signing key of its own below it.
+// +kubebuilder:validation:XValidation:rule="{'ML-DSA-44': 1, 'ML-DSA-65': 2, 'ML-DSA-87': 3}[self.algorithm] >= {'ML-DSA-44': 1, 'ML-DSA-65': 2, 'ML-DSA-87': 3}[oldSelf.algorithm] || (self.?acceptWeakerAlgorithm.algorithm == optional.of(self.algorithm) && (self.?acceptWeakerAlgorithm.?intermediateGeneration == optional.of([self.intermediateGeneration, oldSelf.intermediateGeneration + 1].max()) || self.?acceptWeakerAlgorithm.?rootGeneration == optional.of([self.rootGeneration, oldSelf.rootGeneration + 1].max())))",message="algorithm is weaker than before: set acceptWeakerAlgorithm to this algorithm and the generation that will use it"
+// +kubebuilder:validation:XValidation:rule="!has(self.acceptWeakerAlgorithm) || !has(self.acceptWeakerAlgorithm.signerGeneration)",message="acceptWeakerAlgorithm names an intermediateGeneration or rootGeneration here: there is no signer generation"
+type CASigningSpec struct {
+	// algorithm is the ML-DSA parameter set for the next CA the operator
+	// creates for this component.
+	// +kubebuilder:default=ML-DSA-65
+	// +optional
+	Algorithm Algorithm `json:"algorithm,omitempty"`
+
+	// intermediateGeneration selects the intermediate CA. Raising it issues
+	// a new intermediate under the current root.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="intermediateGeneration may not decrease"
+	// +optional
+	IntermediateGeneration int32 `json:"intermediateGeneration,omitempty"`
+
+	// rootGeneration selects the root CA. Raising it issues a new root and
+	// a new intermediate under it.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="rootGeneration may not decrease"
+	// +optional
+	RootGeneration int32 `json:"rootGeneration,omitempty"`
+
+	// acceptWeakerAlgorithm acknowledges one move to a weaker parameter
+	// set: the named algorithm, for the CA of the named generation only.
+	// +optional
+	AcceptWeakerAlgorithm *WeakerAlgorithmAcceptance `json:"acceptWeakerAlgorithm,omitempty"`
+}
+
+// SigningSpec is s as the SigningSpec of a component with no signers.
+func (s CASigningSpec) SigningSpec() SigningSpec {
+	return SigningSpec{
+		Algorithm: s.Algorithm, IntermediateGeneration: s.IntermediateGeneration,
+		RootGeneration: s.RootGeneration, AcceptWeakerAlgorithm: s.AcceptWeakerAlgorithm,
+	}
+}
+
+// OIDCIssuerType is how Fulcio maps an issuer's tokens to certificate
+// identities.
+// +kubebuilder:validation:Enum=email;kubernetes;github-workflow;gitlab-pipeline;buildkite-job;codefresh-workflow;chainguard-identity
+type OIDCIssuerType string
+
+// OIDCIssuer is an OIDC issuer Fulcio accepts tokens from.
+type OIDCIssuer struct {
+	// issuerURL is the issuer, as in the tokens' iss claim.
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^https://[^\s]+$`
+	// +required
+	IssuerURL string `json:"issuerURL"`
+
+	// clientID is the audience the tokens must carry.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	ClientID string `json:"clientID"`
+
+	// type is how a token becomes the certificate's identity: email uses
+	// the email claim, kubernetes the service account, and the CI types
+	// their workflow claims.
+	// +required
+	Type OIDCIssuerType `json:"type"`
+
+	// caCert is a PEM bundle Fulcio trusts for the issuer's discovery and
+	// keys endpoints, in addition to the system roots.
+	// +kubebuilder:validation:MaxLength=65536
+	// +optional
+	CACert string `json:"caCert,omitempty"`
 }
 
 // SigningSpec configures a component's CA and signing keys.
@@ -419,6 +522,25 @@ type TSAStatus struct {
 	Signers []KeyStatus `json:"signers,omitempty"`
 }
 
+// FulcioStatus reports the Fulcio certificate authority's endpoints and
+// CAs.
+type FulcioStatus struct {
+	// url is the in-cluster base URL of Fulcio's HTTP and gRPC API.
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// externalURL is its base URL through its Ingress, when
+	// spec.fulcio.ingress is enabled.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
+	// cas are the roots and intermediates, newest first, including retired
+	// ones that are still in the trusted root.
+	// +listType=atomic
+	// +optional
+	CAs []CAStatus `json:"cas,omitempty"`
+}
+
 // ShardStage is where a shard of the identity log is in its life.
 // +kubebuilder:validation:Enum=Pending;Active;Frozen
 type ShardStage string
@@ -511,6 +633,15 @@ const (
 	// ConditionTSACARotation is True while a TSA CA rotation rolls out,
 	// with reason RotationHeld when a further raise waits for it.
 	ConditionTSACARotation = "TSACARotation"
+	// ConditionFulcioReady is True when Fulcio is available; it is absent
+	// unless spec.fulcio is enabled.
+	ConditionFulcioReady = "FulcioReady"
+	// ConditionFulcioIngressReady is True when the Fulcio Ingress is
+	// applied; it is absent unless spec.fulcio.ingress is enabled.
+	ConditionFulcioIngressReady = "FulcioIngressReady"
+	// ConditionFulcioCARotation is True while a Fulcio CA rotation rolls
+	// out, with reason RotationHeld when a further raise waits for it.
+	ConditionFulcioCARotation = "FulcioCARotation"
 	// ConditionRekorReady is True when the identity log accepts entries; it
 	// is absent while spec.rekor is disabled.
 	ConditionRekorReady = "RekorReady"
@@ -548,6 +679,10 @@ type SecureSignPQCStatus struct {
 	// tsa reports the timestamp authority's endpoints and keys.
 	// +optional
 	TSA TSAStatus `json:"tsa,omitzero"`
+
+	// fulcio reports the Fulcio certificate authority's endpoints and CAs.
+	// +optional
+	Fulcio FulcioStatus `json:"fulcio,omitzero"`
 
 	// rekor reports the identity log's endpoints and shards.
 	// +optional
