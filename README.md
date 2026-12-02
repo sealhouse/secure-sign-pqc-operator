@@ -2,8 +2,9 @@
 
 A Kubernetes operator that runs Sigstore services with post-quantum (ML-DSA)
 keys. Each `SecureSignPQC` instance names a product version; version `2.0`
-deploys a Rekor identity log with an ML-DSA-44 checkpoint key and a
-timestamp authority (TSA) signing with ML-DSA-44, -65 or -87.
+deploys a Rekor identity log with an ML-DSA-44 checkpoint key and, for
+certificate signing, a Fulcio certificate authority and a timestamp
+authority (TSA), each signing with ML-DSA-44, -65 or -87.
 
 The operator is in alpha: every merge to `main` is published to the `alpha`
 channel, and the API may change.
@@ -109,8 +110,10 @@ of it.
 Certificate signing is off by default. `spec.fulcio.enabled` turns on
 Fulcio and the TSA together: Fulcio's certificates last minutes, so a
 signature made with one verifies only with a timestamp from the TSA. Once on
-it cannot be turned off. Until Fulcio is added, it deploys the TSA alone.
-Off, the instance runs no TSA and has no TSA conditions. On, it gets:
+it cannot be turned off, and it needs at least one OIDC issuer in
+`spec.fulcio.oidcIssuers`. Off, the instance runs neither and has no
+conditions for them. On, it gets Fulcio, described under
+[Fulcio](#fulcio), and the TSA:
 
 - A root CA, an intermediate CA and a TSA signing key, each in a Secret in
   the instance's namespace: `<name>-tsa-root-<r>`,
@@ -176,6 +179,51 @@ Off, the instance runs no TSA and has no TSA conditions. On, it gets:
   with `Ready` False, reason `InvalidPodOptions`; pods the Deployment cannot
   create, such as over a quota, show in `TSAReady`.
 
+#### Fulcio
+
+Fulcio issues short-lived ML-DSA code-signing certificates to holders of a
+token from one of `spec.fulcio.oidcIssuers`. It runs with Fulcio's
+`--experimental-enable-pqc`: clients must use ML-DSA-44, -65 or -87 keys,
+and there is no certificate transparency log.
+
+- A root CA and an intermediate CA in the Secrets `<name>-fulcio-root-<r>`
+  and `<name>-fulcio-intermediate-<r>-<i>`, which last as the TSA's do. The
+  intermediate signs Fulcio's certificates itself, so its Secret also holds
+  `chain.pem`, the intermediate then the root, which Fulcio loads; a
+  restored intermediate Secret without it holds the instance `Degraded`,
+  reason `InvalidSigner`. The labels are the TSA's, with the key roles
+  `fulcio-root` and `fulcio-intermediate`.
+- The trusted root lists one certificate authority per intermediate,
+  before Fulcio issues from it, and keeps retired ones with the end of their
+  validity set; each intermediate's public chain is kept in a ConfigMap
+  `<name>-fulcio-chain-<r>-<i>`.
+- The issuers in the ConfigMap `<name>-fulcio-config`, and a Fulcio
+  Deployment and ClusterIP Service serving HTTP and gRPC on port 5555, at
+  the URL in `status.fulcio.url`. Changing the issuers rolls the pods.
+  `type` is `email`, `kubernetes` or one of Fulcio's CI issuer types;
+  `caCert` is a PEM bundle trusted for the issuer's endpoints besides the
+  system roots. An instance an earlier alpha enabled without issuers keeps
+  its TSA, with `FulcioReady` False, reason `NoOIDCIssuers`, until they are
+  added.
+- The cluster's own service account issuer works as an issuer of type
+  `kubernetes`. Fulcio has no service account token, so the issuer's
+  discovery document and keys must be readable anonymously, for example by
+  binding the `system:service-account-issuer-discovery` ClusterRole to
+  `system:unauthenticated`. The pods mount the cluster CA from the
+  `kube-root-ca.crt` ConfigMap where Fulcio looks for it when the issuer is
+  `https://kubernetes.default.svc`; for another issuer URL, put the CA in
+  `caCert`.
+- CA rotation by raising `spec.fulcio.signing.intermediateGeneration` or
+  `rootGeneration`, as for the TSA but with no signer below the
+  intermediate. `status.fulcio.cas` lists each root and intermediate with
+  its stage, and `FulcioCARotation` is True while a rotation rolls out. A
+  weaker algorithm needs `spec.fulcio.signing.acceptWeakerAlgorithm`,
+  naming an `intermediateGeneration` or `rootGeneration`.
+- `spec.fulcio.ingress`, `replicas` and the pod options work as the TSA's;
+  the Ingress exposes the HTTP API, and its condition is
+  `FulcioIngressReady`. The default resources are 100m CPU and 128Mi memory
+  requested and a 512Mi memory limit.
+
 ```yaml
 apiVersion: pqc.rhtas.redhat.com/v1alpha1
 kind: SecureSignPQC
@@ -185,6 +233,10 @@ spec:
   version: "2.0"
   fulcio:
     enabled: true
+    oidcIssuers:
+      - issuerURL: https://your-oidc-issuer-url
+        clientID: trusted-artifact-signer
+        type: email
   tsa:
     signing:
       algorithm: ML-DSA-65
@@ -196,11 +248,12 @@ operator derives from it stay within Kubernetes limits.
 `kubectl get securesignpqc -o wide` shows the version, key algorithms and
 readiness; `status.conditions` has `Ready`, `RekorReady`,
 `RekorIngressReady`, `RekorShardRotation`, `TSAReady`, `TSAIngressReady`, `Degraded`,
-`TSACARotation` and `CertificatesExpiring`, which turns True, with a Warning event, when a TSA
-signer or CA certificate in use expires within the `expiry_warning` setting (90
+`TSACARotation`, `FulcioReady`, `FulcioIngressReady`, `FulcioCARotation` and
+`CertificatesExpiring`, which turns True, with a Warning event, when a TSA
+signer or a TSA or Fulcio CA certificate in use expires within the `expiry_warning` setting (90
 days by default).
 
-The TSA and rekor-server containers run in FIPS 140-3 mode when the node's
+The TSA, Fulcio and rekor-server containers run in FIPS 140-3 mode when the node's
 kernel is. The
 `pqc.rhtas.redhat.com/fips` annotation on an instance sets the mode: `auto`
 (the default) follows the kernel, `on` enables it on every node, and `only`
@@ -256,7 +309,7 @@ Each product version's operand images are pinned by digest in
 `versions/<version>/images.env` and built into the operator. The bundle
 lists them as related images and sets them on the operator container as
 `RELATED_IMAGE_<component>_<version>` variables, such as
-`RELATED_IMAGE_TSA_2_0`, `RELATED_IMAGE_REKOR_V3_2_0` and
+`RELATED_IMAGE_TSA_2_0`, `RELATED_IMAGE_FULCIO_2_0`, `RELATED_IMAGE_REKOR_V3_2_0` and
 `RELATED_IMAGE_NGINX_2_0`; the operator deploys those, so rewriting the CSV's
 image references changes what it deploys. A variable that is not pinned by
 digest stops the operator at startup.

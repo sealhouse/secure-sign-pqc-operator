@@ -388,57 +388,58 @@ func TSAURL(cr *pqcv1alpha1.SecureSignPQC) string {
 }
 
 // reconcileTSA converges the TSA and reports its rollout: available once
-// every pod runs the requested version with the current signer.
-func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile) (rollout, error) {
+// every pod runs the requested version with the current signer. It also
+// returns the TSA's certificates in use for the expiry check, once it
+// knows them, even with an error.
+func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile) (rollout, []expiryCheck, error) {
 	image, err := profile.Image(versions.ImageTSA)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	fips, err := fipsMode(cr)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	st, err := r.ensureCA(ctx, cr, tsaCA, cr.Spec.TSA.Signing)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	current, older, err := r.ensureTSASigner(ctx, cr, st)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	records, err := r.ensureChainRecords(ctx, cr, tsaCA, st)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	if err := r.publishCARoot(ctx, cr, tsaCA, records, st.target.ca); err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	if err := r.Apply(ctx, tsaService(cr), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
-		return rollout{}, err
+		return rollout{}, nil, err
 	}
 	now := time.Now()
-	soon := now.Add(r.Settings.Load().ExpiryWarning)
-	r.checkExpiry(cr, tsaExpiryChecks(st, current, older, soon), soon)
+	checks := tsaExpiryChecks(st, current, older, now.Add(r.Settings.Load().ExpiryWarning))
 	hash := signerHash(current.secret.Data)
 	d, err := tsaDeployment(cr, image, current.secret.Name, current.secret.Data, fips)
 	if err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	if err := r.Apply(ctx, d, client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		if apierrors.IsInvalid(err) {
 			// The pod options are the only part of the template a user sets.
-			return rollout{}, &blockedError{
+			return rollout{}, checks, &blockedError{
 				reason: "InvalidPodOptions",
 				msg:    fmt.Sprintf("the TSA Deployment was refused; check spec.tsa's resources and scheduling fields: %v", err),
 			}
 		}
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	// Read from the API server: deleting a key on a stale view would take it
 	// from pods that still use it.
 	var live appsv1.Deployment
 	if err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: TSAName(cr.Name)}, &live); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	ro := deploymentRollout(&live, image)
 	if live.Spec.Template.Annotations[TSASignerHashAnnotation] != hash {
@@ -448,36 +449,36 @@ func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alp
 
 	if !ro.available || (len(older) == 0 && !st.rotating()) {
 		setTSAKeys(cr, st, records, current, older, ro.available, nil)
-		return ro, nil
+		return ro, checks, nil
 	}
 	// Every pod uses the current signer: retire the rest. The CA records
 	// are marked first and status is written before any key is deleted.
 	if err := r.markCAsRetired(ctx, cr, tsaCA, st, now); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	if records, err = r.ensureChainRecords(ctx, cr, tsaCA, st); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	base := cr.DeepCopy()
 	setTSAKeys(cr, st, records, current, nil, true, older)
 	if err := r.applyStatus(ctx, base, cr); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	for _, s := range older {
 		err := r.Delete(ctx, s.secret, client.Preconditions{UID: &s.secret.UID})
 		if err != nil && !apierrors.IsNotFound(err) {
-			return rollout{}, err
+			return rollout{}, checks, err
 		}
 		logf.FromContext(ctx).Info("retired TSA signer", "secret", s.secret.Name, "generation", s.generation, "ca", s.ca.String())
 	}
 	if err := r.retireCAs(ctx, tsaCA, st); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	if err := r.publishCARoot(ctx, cr, tsaCA, records, st.target.ca); err != nil {
-		return rollout{}, err
+		return rollout{}, checks, err
 	}
 	r.setRotation(cr, tsaCA, st)
-	return ro, nil
+	return ro, checks, nil
 }
 
 // fipsMode is the fips140 GODEBUG setting for cr's components. off is

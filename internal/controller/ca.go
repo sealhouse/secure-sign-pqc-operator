@@ -62,10 +62,22 @@ type caComponent struct {
 	// CAs, and url the endpoint its entries name.
 	authorities func(*prototrustroot.TrustedRoot) *[]*prototrustroot.CertificateAuthority
 	url         func(*pqcv1alpha1.SecureSignPQC) string
+	// encode is an intermediate Secret's data; nil is pki.CA.Encode. A
+	// component whose intermediate signs directly adds what its server
+	// loads.
+	encode func(*pki.CA) (map[string][]byte, error)
 }
 
 // caComponents are the components whose CAs the operator generates.
-var caComponents = []caComponent{tsaCA}
+var caComponents = []caComponent{tsaCA, fulcioCA}
+
+// encodeCA is ca's intermediate Secret data for c.
+func (c caComponent) encodeCA(ca *pki.CA) (map[string][]byte, error) {
+	if c.encode != nil {
+		return c.encode(ca)
+	}
+	return ca.Encode()
+}
 
 // ownsRole reports whether role is one of c's CA Secrets or chain records.
 func (c caComponent) ownsRole(role string) bool {
@@ -319,7 +331,7 @@ func (r *SecureSignPQCReconciler) issueCA(ctx context.Context, cr *pqcv1alpha1.S
 		if err != nil {
 			return nil, err
 		}
-		return ca.Encode()
+		return c.encodeCA(ca)
 	})
 	if err == nil && newest != nil {
 		logf.FromContext(ctx).Info("issued CA", "component", c.name, "generation", want.String(), "previous", newest.gen.String())

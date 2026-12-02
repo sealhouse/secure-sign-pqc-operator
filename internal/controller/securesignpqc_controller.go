@@ -127,24 +127,49 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	ready := true
 	var err error
-	switch {
-	case !cr.Spec.Fulcio.Enabled:
+	if !cr.Spec.Fulcio.Enabled {
 		// Nothing runs for these conditions to describe.
 		for _, t := range []string{pqcv1alpha1.ConditionTSAReady, pqcv1alpha1.ConditionTSAIngressReady,
-			pqcv1alpha1.ConditionTSACARotation, pqcv1alpha1.ConditionCertificatesExpiring} {
+			pqcv1alpha1.ConditionTSACARotation, pqcv1alpha1.ConditionFulcioReady, pqcv1alpha1.ConditionFulcioIngressReady,
+			pqcv1alpha1.ConditionFulcioCARotation, pqcv1alpha1.ConditionCertificatesExpiring} {
 			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
 		}
-	case profile.Has(versions.CapabilityTSA):
-		var ro rollout
-		ro, err = r.reconcileTSA(ctx, &cr, profile)
-		tsaReady := ro.available
-		if err == nil {
-			setComponent(&cr, pqcv1alpha1.ConditionTSAReady, ro, "timestamp authority")
-			if tsaReady {
-				cr.Status.TSA.URL = TSAURL(&cr)
+	} else {
+		// The TSA and Fulcio each add their certificates in use, and the
+		// CertificatesExpiring condition reports the first to expire.
+		var expiry []expiryCheck
+		if profile.Has(versions.CapabilityTSA) {
+			var ro rollout
+			var checks []expiryCheck
+			ro, checks, err = r.reconcileTSA(ctx, &cr, profile)
+			expiry = append(expiry, checks...)
+			tsaReady := ro.available
+			if err == nil {
+				setComponent(&cr, pqcv1alpha1.ConditionTSAReady, ro, "timestamp authority")
+				if tsaReady {
+					cr.Status.TSA.URL = TSAURL(&cr)
+				}
+				ready = ready && tsaReady
+				err = r.reconcileIngress(ctx, &cr, []ingressTarget{tsaIngressTarget(&cr)}, tsaReady, &cr.Status.TSA.ExternalURL)
 			}
-			ready = ready && tsaReady
-			err = r.reconcileIngress(ctx, &cr, []ingressTarget{tsaIngressTarget(&cr)}, tsaReady, &cr.Status.TSA.ExternalURL)
+		}
+		if err == nil && profile.Has(versions.CapabilityFulcio) {
+			var ro rollout
+			var checks []expiryCheck
+			ro, checks, err = r.reconcileFulcio(ctx, &cr, profile)
+			expiry = append(expiry, checks...)
+			if err == nil {
+				setComponent(&cr, pqcv1alpha1.ConditionFulcioReady, ro, "Fulcio")
+				if ro.available {
+					cr.Status.Fulcio.URL = FulcioURL(&cr)
+				}
+				ready = ready && ro.available
+				err = r.reconcileIngress(ctx, &cr, []ingressTarget{fulcioIngressTarget(&cr)}, ro.available, &cr.Status.Fulcio.ExternalURL)
+			}
+		}
+		if len(expiry) > 0 {
+			soon := time.Now().Add(r.Settings.Load().ExpiryWarning)
+			r.checkExpiry(&cr, expiry, soon)
 		}
 	}
 
@@ -359,7 +384,7 @@ func keyToInstance(_ context.Context, obj client.Object) []reconcile.Request {
 	}
 	role := labels[LabelKeyRole]
 	owned := role == RoleTSASigner || role == RoleRekorKey || role == RoleRekorLog ||
-		labels[LabelName] == "trusted-root" || labels[LabelName] == rekorAppName ||
+		labels[LabelName] == "trusted-root" || labels[LabelName] == rekorAppName || labels[LabelName] == fulcioAppName ||
 		slices.ContainsFunc(caComponents, func(c caComponent) bool { return c.ownsRole(role) })
 	if !owned {
 		return nil
