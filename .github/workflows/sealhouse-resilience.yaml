@@ -22,7 +22,7 @@ jobs:
   resilience:
     runs-on: ubuntu-latest
     container:
-      image: registry.access.redhat.com/hi/go:1.27-fips-builder@sha256:f52a13d77128a7be1e46d91d18a211cf401c94b0b2dea25272eef2136f8bc43c
+      image: registry.access.redhat.com/hi/go:1.27-fips-builder@sha256:dc428f0d29b8f64bfbdaf5af58110a361deeb1ac23f074261931f012982b64c3
     timeout-minutes: 60
     env:
       LOCALBIN: /tmp/sealhouse-bin
