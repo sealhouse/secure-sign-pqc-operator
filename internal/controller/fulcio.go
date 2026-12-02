@@ -326,7 +326,7 @@ func (r *SecureSignPQCReconciler) reconcileFulcio(ctx context.Context, cr *pqcv1
 		if apierrors.IsInvalid(err) {
 			// The pod options are the only part of the template a user sets.
 			return rollout{}, checks, &blockedError{
-				reason: "InvalidPodOptions",
+				reason: reasonInvalidPodOptions,
 				msg:    fmt.Sprintf("the Fulcio Deployment was refused; check spec.fulcio's resources and scheduling fields: %v", err),
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -323,9 +324,7 @@ func TestFulcioExpiryReported(t *testing.T) {
 			controller.LabelInstance: "demo", controller.LabelManagedBy: controller.ManagedBy,
 			controller.LabelName: "fulcio", controller.LabelKeyRole: role,
 		}
-		for k, v := range gen {
-			l[k] = v
-		}
+		maps.Copy(l, gen)
 		return l
 	}
 	for _, s := range []*corev1.Secret{

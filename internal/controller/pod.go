@@ -12,6 +12,8 @@ import (
 	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
 )
 
+const reasonInvalidPodOptions = "InvalidPodOptions"
+
 // applyPodOptions sets o on a component's pod spec and container. Without
 // o.Resources the container gets defaults.
 func applyPodOptions(pod *corev1ac.PodSpecApplyConfiguration, container *corev1ac.ContainerApplyConfiguration, o pqcv1alpha1.PodOptions, defaults pqcv1alpha1.ResourceRequirements) error {

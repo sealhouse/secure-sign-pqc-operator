@@ -70,9 +70,13 @@ func setupClusterIssuer(ctx context.Context) (pqcv1alpha1.OIDCIssuer, error) {
 		return pqcv1alpha1.OIDCIssuer{}, err
 	}
 	crb := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: discoveryBinding},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "system:service-account-issuer-discovery"},
-		Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.GroupKind, Name: "system:unauthenticated"}},
+		Name: discoveryBinding,
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     "ClusterRole",
+			Name:     "system:service-account-issuer-discovery",
+		},
+		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.GroupKind, Name: "system:unauthenticated"}},
 	}
 	if err := k8s.Create(ctx, crb); err != nil && !apierrors.IsAlreadyExists(err) {
 		return pqcv1alpha1.OIDCIssuer{}, err
@@ -83,7 +87,7 @@ func setupClusterIssuer(ctx context.Context) (pqcv1alpha1.OIDCIssuer, error) {
 }
 
 func removeIssuerAccess(ctx context.Context) error {
-	crb := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: discoveryBinding}}
+	crb := &rbacv1.ClusterRoleBinding{Name: discoveryBinding}
 	return client.IgnoreNotFound(k8s.Delete(ctx, crb))
 }
 
@@ -119,12 +123,16 @@ func TestFulcioSigningCertificate(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("instance not Ready: %v; conditions %+v", err, cr.Status.Conditions)
 	}
-	t.Logf("instance Ready %s after creation; cluster issuer %s", time.Since(created).Round(time.Second), clusterIssuer.IssuerURL)
-	if want := fmt.Sprintf("http://%s.%s.svc:%d", controller.FulcioName(cr.Name), namespace, fulcioPort); cr.Status.Fulcio.URL != want {
-		t.Errorf("status.fulcio.url %q, want %s", cr.Status.Fulcio.URL, want)
+	t.Logf("instance Ready %s after creation; cluster issuer %s",
+		time.Since(created).Round(time.Second), clusterIssuer.IssuerURL)
+	service := controller.FulcioName(cr.Name)
+	wantURL := fmt.Sprintf("http://%s.%s.svc:%d", service, namespace, fulcioPort)
+	if cr.Status.Fulcio.URL != wantURL {
+		t.Errorf("status.fulcio.url %q, want %s", cr.Status.Fulcio.URL, wantURL)
 	}
 	if !meta.IsStatusConditionTrue(cr.Status.Conditions, pqcv1alpha1.ConditionFulcioIngressReady) {
-		t.Errorf("FulcioIngressReady not True: %+v", meta.FindStatusCondition(cr.Status.Conditions, pqcv1alpha1.ConditionFulcioIngressReady))
+		condition := meta.FindStatusCondition(cr.Status.Conditions, pqcv1alpha1.ConditionFulcioIngressReady)
+		t.Errorf("FulcioIngressReady not True: %+v", condition)
 	}
 
 	uid, err := sccUID(ctx, namespace)
@@ -132,14 +140,14 @@ func TestFulcioSigningCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var d appsv1.Deployment
-	if err := k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.FulcioName(cr.Name)}, &d); err != nil {
+	if err := k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: service}, &d); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range runningPods(t, ctx, namespace, d.Spec.Selector.MatchLabels) {
 		assertUID(t, p, uid)
 	}
 
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "e2e-signer"}}
+	sa := &corev1.ServiceAccount{Namespace: namespace, Name: "e2e-signer"}
 	if err := k8s.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatal(err)
 	}
@@ -158,7 +166,8 @@ func TestFulcioSigningCertificate(t *testing.T) {
 	}
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})
 
-	chain, err := requestSigningCert(ctx, controller.FulcioName(cr.Name), serviceAccountToken(t, ctx, sa.Name, fulcioAudience), csrPEM)
+	token := serviceAccountToken(t, ctx, sa.Name, fulcioAudience)
+	chain, err := requestSigningCert(ctx, service, token, csrPEM)
 	if err != nil {
 		logPods(t, ctx, namespace, d.Spec.Selector.MatchLabels)
 		t.Fatal(err)
@@ -179,23 +188,7 @@ func TestFulcioSigningCertificate(t *testing.T) {
 		}
 	}
 
-	// Verify as a client would, from the trusted root's certificate
-	// authorities.
-	authorities, err := trustedFulcioCAs(ctx, cr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(authorities, func(ca *prototrustroot.CertificateAuthority) bool {
-		return ca.GetUri() == cr.Status.Fulcio.URL
-	}) {
-		t.Errorf("no trusted root entry names %s", cr.Status.Fulcio.URL)
-	}
-	if err := verifyAgainst(leaf, authorities); err != nil {
-		t.Fatalf("verify against the trusted root: %v", err)
-	}
-	if active := activeFulcioIntermediate(cr); active == nil || active.SerialNumber != chain[1].SerialNumber.Text(16) {
-		t.Errorf("certificate issued by serial %s, status.fulcio.cas %+v", chain[1].SerialNumber.Text(16), cr.Status.Fulcio.CAs)
-	}
+	assertFulcioTrust(t, cr, leaf, chain[1])
 	wantSAN := fmt.Sprintf("https://kubernetes.io/namespaces/%s/serviceaccounts/%s", namespace, sa.Name)
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != wantSAN {
 		t.Errorf("certificate URIs %v, want %s", leaf.URIs, wantSAN)
@@ -208,15 +201,41 @@ func TestFulcioSigningCertificate(t *testing.T) {
 	}
 
 	// A token for another audience is refused.
-	if _, err := requestSigningCert(ctx, controller.FulcioName(cr.Name), serviceAccountToken(t, ctx, sa.Name, "not-"+fulcioAudience), csrPEM); err == nil {
+	wrongAudienceToken := serviceAccountToken(t, ctx, sa.Name, "not-"+fulcioAudience)
+	if _, err := requestSigningCert(ctx, service, wrongAudienceToken, csrPEM); err == nil {
 		t.Error("certificate issued for a token with the wrong audience")
 	}
 }
 
+// assertFulcioTrust verifies the leaf against the published trusted root and
+// checks that Fulcio used the intermediate reported in status.
+func assertFulcioTrust(t *testing.T, cr *pqcv1alpha1.SecureSignPQC, leaf, intermediate *x509.Certificate) {
+	t.Helper()
+	authorities, err := trustedFulcioCAs(t.Context(), cr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(authorities, func(ca *prototrustroot.CertificateAuthority) bool {
+		return ca.GetUri() == cr.Status.Fulcio.URL
+	}) {
+		t.Errorf("no trusted root entry names %s", cr.Status.Fulcio.URL)
+	}
+	if err := verifyAgainst(leaf, authorities); err != nil {
+		t.Fatalf("verify against the trusted root: %v", err)
+	}
+	serial := intermediate.SerialNumber.Text(16)
+	if active := activeFulcioIntermediate(cr); active == nil || active.SerialNumber != serial {
+		t.Errorf("certificate issued by serial %s, status.fulcio.cas %+v", serial, cr.Status.Fulcio.CAs)
+	}
+}
+
 // trustedFulcioCAs are the certificate authorities in cr's trusted root.
-func trustedFulcioCAs(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) ([]*prototrustroot.CertificateAuthority, error) {
+func trustedFulcioCAs(
+	ctx context.Context, cr *pqcv1alpha1.SecureSignPQC,
+) ([]*prototrustroot.CertificateAuthority, error) {
 	var cm corev1.ConfigMap
-	if err := k8s.Get(ctx, client.ObjectKey{Namespace: cr.Namespace, Name: controller.TrustedRootName(cr.Name)}, &cm); err != nil {
+	key := client.ObjectKey{Namespace: cr.Namespace, Name: controller.TrustedRootName(cr.Name)}
+	if err := k8s.Get(ctx, key, &cm); err != nil {
 		return nil, err
 	}
 	var tr prototrustroot.TrustedRoot
