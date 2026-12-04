@@ -520,13 +520,15 @@ func (v cosignatureVerifier) Verify(msg, sig []byte) bool {
 
 // identitySeparator and contextKey are c2sp.org/identity-transparency's
 // signature domain separator and the name of a public key entry's context.
+// receiptMLDSA44 is the leaf's receipt type for an ML-DSA-44 signature.
 const (
-	identitySeparator = "c2sp.org/identity-transparency/v1"
+	identitySeparator = "c2sp.org/identity-transparency"
 	contextKey        = "context"
+	receiptMLDSA44    = 0x02
 )
 
 // identityEntry is a public key credential entry: a message hash and a
-// context hash, signed with a new ML-DSA-44 key.
+// context hash, signed with a new ML-DSA-44 key, its public key raw.
 type identityEntry struct {
 	pub, sig, message, context []byte
 }
@@ -536,38 +538,34 @@ func newIdentityEntry() (identityEntry, error) {
 	if err != nil {
 		return identityEntry{}, err
 	}
-	pub, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
-	if err != nil {
-		return identityEntry{}, err
-	}
 	msg := sha256.Sum256(fmt.Appendf(nil, "e2e %d", time.Now().UnixNano()))
 	ctx := sha256.Sum256([]byte("e2e"))
-	e := identityEntry{pub: pub, message: msg[:], context: ctx[:]}
-	e.sig, err = priv.Sign(nil, append([]byte(identitySeparator+"\x00"), e.hashes()...), nil)
+	e := identityEntry{pub: priv.PublicKey().Bytes(), message: msg[:], context: ctx[:]}
+	e.sig, err = priv.Sign(nil, append([]byte(identitySeparator+"\x00"), e.prefix()...), nil)
 	return e, err
 }
 
-// hashes is the signed and logged part of the entry: the message hash
-// hashed again, then the context key and value, each hashed twice.
-func (e identityEntry) hashes() []byte {
+// prefix is the signed part of the leaf: version 1, the receipt type, the
+// hash of the raw public key, the message hash hashed again, then the
+// context key and value, each hashed twice.
+func (e identityEntry) prefix() []byte {
+	owner := sha256.Sum256(e.pub)
 	msg := sha256.Sum256(e.message)
 	k := sha256.Sum256([]byte(contextKey))
 	kk, vv := sha256.Sum256(k[:]), sha256.Sum256(e.context)
-	return slices.Concat(msg[:], kk[:], vv[:])
+	return slices.Concat([]byte{0x01, receiptMLDSA44}, owner[:], msg[:], kk[:], vv[:])
 }
 
-// leaf is the entry as the log stores it: version 1, the hash of the key's
-// algorithm and PKIX encoding, the hashes, and the signature's hash.
+// leaf is the entry as the log stores it: the prefix and the signature's hash.
 func (e identityEntry) leaf() []byte {
-	root := sha256.Sum256(slices.Concat([]byte("ML-DSA-44"), e.pub))
 	sig := sha256.Sum256(e.sig)
-	return slices.Concat([]byte{0x01}, root[:], e.hashes(), sig[:])
+	return slices.Concat(e.prefix(), sig[:])
 }
 
 // request is the entry as Rekor's CreateEntry takes it in JSON.
 func (e identityEntry) request() ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"publicKey": map[string][]byte{"publicKey": e.pub, "signature": e.sig, "context": e.context},
+		"publicKey": map[string]any{"publicKey": e.pub, "algorithm": "ML_DSA_44", "signature": e.sig, "context": e.context},
 		"message":   e.message,
 	})
 }
