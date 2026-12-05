@@ -40,6 +40,8 @@ digest_ref() { echo "${registry}/sealhouse/$1@$(crane digest "${crane_args[@]}" 
 prev_csv=""
 prev_fbc=""
 base_csv=""
+# The pqc-catalog:alpha digest this candidate follows, which promote-alpha.sh needs unchanged.
+prev_catalog=""
 if [ -n "${catalog_repo}" ]; then
   head_env="${catalog_repo}/${channel}/head.env"
   if [ -f "${head_env}" ]; then
@@ -57,6 +59,7 @@ if [ -n "${catalog_repo}" ]; then
     current="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}")"
     [ "${recorded##*@}" = "${current}" ] ||
       { echo "pqc-catalog:${channel} is ${current}, but ${head_env} records ${recorded}" >&2; exit 1; }
+    prev_catalog="${current}"
     # Every bundle in the history must still resolve, or the catalog would
     # list versions OLM cannot install.
     for img in $(jq -r 'select(.schema == "olm.bundle") | .image' "${prev_fbc}"); do
@@ -130,5 +133,6 @@ CSV=${csv}
 PREVIOUS_CSV=${prev_csv}
 BASE_CSV=${base_csv}
 OPERATOR_COMMIT=${commit}
+PREVIOUS_CATALOG=${prev_catalog}
 ENV
 cat "${dist}/alpha.env"
