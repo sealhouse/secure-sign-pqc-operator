@@ -113,6 +113,19 @@ merge-publish: kustomize ## Publish this commit to the alpha channel after the u
 	CI_DIR="$(CI_DIR)" KIND_PARALLEL="$(KIND_PARALLEL)" ./hack/kind-upgrades.sh $(KIND_VERSIONS)
 	./hack/promote-alpha.sh "$(CATALOG_REPO)"
 
+# merge-publish in the three parts ci's merge lane runs as separate jobs.
+.PHONY: merge-prepare
+merge-prepare: kustomize ## Push this commit's operator, bundle and candidate catalog, writing dist/alpha.env.
+	CI_DIR="$(CI_DIR)" KUSTOMIZE="$(KUSTOMIZE)" ./hack/publish-alpha.sh --merge "$(CATALOG_REPO)"
+
+.PHONY: merge-upgrade
+merge-upgrade: ## Run the upgrade test on a fresh kind cluster of KIND_VERSION, or of ci's newest minor when empty.
+	CI_DIR="$(CI_DIR)" KIND_PARALLEL=1 ./hack/kind-upgrades.sh $(or $(KIND_VERSION),default)
+
+.PHONY: merge-promote
+merge-promote: ## Move the alpha channel to the catalog dist/alpha.env names.
+	./hack/promote-alpha.sh "$(CATALOG_REPO)"
+
 # upgrade-run runs the e2e suite in a fresh UPGRADE_NAMESPACE on one
 # cluster, upgrading from the alpha head that dist/alpha.env names.
 .PHONY: upgrade-run
