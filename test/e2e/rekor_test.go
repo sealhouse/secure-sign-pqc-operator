@@ -518,13 +518,13 @@ func (v cosignatureVerifier) Verify(msg, sig []byte) bool {
 	return err == nil && mldsa.Verify(v.pub, signed, sig[8:], nil) == nil
 }
 
-// identitySeparator and contextKey are c2sp.org/identity-transparency's
-// signature domain separator and the name of a public key entry's context.
-// receiptMLDSA44 is the leaf's receipt type for an ML-DSA-44 signature.
+// identitySeparator and contextKey are c2sp.org/idleaf-tlog's signature
+// domain separator and the name of a public key entry's context.
+// receiptMLDSA44 is the receipt type for an ML-DSA-44 signature.
 const (
-	identitySeparator = "c2sp.org/identity-transparency"
+	identitySeparator = "c2sp.org/idleaf-tlog"
 	contextKey        = "context"
-	receiptMLDSA44    = 0x02
+	receiptMLDSA44    = 0x06
 )
 
 // identityEntry is a public key credential entry: a message hash and a
@@ -545,15 +545,15 @@ func newIdentityEntry() (identityEntry, error) {
 	return e, err
 }
 
-// prefix is the signed part of the leaf: version 1, the receipt type, the
-// hash of the raw public key, the message hash hashed again, then the
-// context key and value, each hashed twice.
+// prefix is the signed part of the leaf: version 1, the hash of the receipt
+// type and raw public key, the message hash hashed again, then the context
+// key and value, each hashed twice.
 func (e identityEntry) prefix() []byte {
-	owner := sha256.Sum256(e.pub)
+	owner := sha256.Sum256(append([]byte{receiptMLDSA44}, e.pub...))
 	msg := sha256.Sum256(e.message)
 	k := sha256.Sum256([]byte(contextKey))
 	kk, vv := sha256.Sum256(k[:]), sha256.Sum256(e.context)
-	return slices.Concat([]byte{0x01, receiptMLDSA44}, owner[:], msg[:], kk[:], vv[:])
+	return slices.Concat([]byte{0x01}, owner[:], msg[:], kk[:], vv[:])
 }
 
 // leaf is the entry as the log stores it: the prefix and the signature's hash.
