@@ -96,8 +96,6 @@ type SecureSignPQCReconciler struct {
 
 // Reconcile converges one SecureSignPQC on the profile for its spec.version.
 func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
 	// Read from the API server: status is applied whole, so a stale read would
 	// overwrite newer values.
 	var cr pqcv1alpha1.SecureSignPQC
@@ -125,62 +123,13 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, r.applyStatus(ctx, orig, &cr)
 	}
 
-	ready := true
-	var err error
-	switch {
-	case !cr.Spec.Fulcio.Enabled:
-		// Nothing runs for these conditions to describe.
-		for _, t := range []string{pqcv1alpha1.ConditionTSAReady, pqcv1alpha1.ConditionTSAIngressReady,
-			pqcv1alpha1.ConditionTSACARotation, pqcv1alpha1.ConditionCertificatesExpiring} {
-			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
-		}
-	case profile.Has(versions.CapabilityTSA):
-		var ro rollout
-		ro, err = r.reconcileTSA(ctx, &cr, profile)
-		tsaReady := ro.available
-		if err == nil {
-			setComponent(&cr, pqcv1alpha1.ConditionTSAReady, ro, "timestamp authority")
-			if tsaReady {
-				cr.Status.TSA.URL = TSAURL(&cr)
-			}
-			ready = ready && tsaReady
-			err = r.reconcileIngress(ctx, &cr, []ingressTarget{tsaIngressTarget(&cr)}, tsaReady, &cr.Status.TSA.ExternalURL)
-		}
-	}
-
-	switch {
-	case err != nil:
-	case !cr.Spec.Rekor.IsEnabled():
-		for _, t := range []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady, pqcv1alpha1.ConditionRekorShardRotation} {
-			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
-		}
-	case profile.Has(versions.CapabilityRekor):
-		var ro rollout
-		var ingresses []ingressTarget
-		ro, ingresses, err = r.reconcileRekor(ctx, &cr, profile)
-		if err == nil {
-			setComponent(&cr, pqcv1alpha1.ConditionRekorReady, ro, "identity log")
-			ready = ready && ro.available
-			err = r.reconcileIngress(ctx, &cr, ingresses, ro.available, &cr.Status.Rekor.ExternalURL)
-		}
-	}
-
-	if blocked, ok := errors.AsType[*blockedError](err); ok {
+	ready, errs := r.reconcileComponents(ctx, &cr, profile)
+	switch blocked, failed, retry := sortErrors(errs); {
+	case failed != nil:
+		return r.failPass(ctx, orig, &cr, blocked, failed, retry)
+	case blocked != nil:
 		r.setBlocked(&cr, blocked.reason, blocked.msg)
 		return ctrl.Result{}, r.applyStatus(ctx, orig, &cr)
-	}
-	if err != nil {
-		r.recordFailure(ctx, &cr, err)
-		if serr := r.applyStatus(ctx, orig, &cr); serr != nil {
-			log.Error(serr, "status update after reconcile failure")
-		}
-		if _, ok := errors.AsType[*invalidSignerError](err); ok {
-			// Retrying cannot fix a bad Secret; its watch event requeues
-			// this instance once someone does.
-			log.Error(err, "signer secret unusable")
-			return ctrl.Result{}, nil
-		}
-		return ctrl.Result{}, err
 	}
 
 	r.setSucceeded(&cr)
@@ -198,6 +147,130 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	cr.Status.ObservedGeneration = cr.Generation
 	return ctrl.Result{}, r.applyStatus(ctx, orig, &cr)
+}
+
+// component is one operand an instance runs.
+type component struct {
+	what        string // its name in condition messages
+	ready       string // its Ready condition
+	capability  versions.Capability
+	enabled     func(*pqcv1alpha1.SecureSignPQC) bool
+	conditions  []string // removed while it is disabled
+	reconcile   func(*SecureSignPQCReconciler, context.Context, *pqcv1alpha1.SecureSignPQC, *versions.Profile) (rollout, []ingressTarget, error)
+	serving     func(*pqcv1alpha1.SecureSignPQC) // records its URL once available; may be nil
+	externalURL func(*pqcv1alpha1.SecureSignPQC) *string
+}
+
+var components = []component{{
+	what: "timestamp authority", ready: pqcv1alpha1.ConditionTSAReady, capability: versions.CapabilityTSA,
+	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Fulcio.Enabled },
+	conditions: []string{pqcv1alpha1.ConditionTSAReady, pqcv1alpha1.ConditionTSAIngressReady,
+		pqcv1alpha1.ConditionTSACARotation, pqcv1alpha1.ConditionCertificatesExpiring},
+	reconcile: func(r *SecureSignPQCReconciler, ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, p *versions.Profile) (rollout, []ingressTarget, error) {
+		ro, err := r.reconcileTSA(ctx, cr, p)
+		return ro, []ingressTarget{tsaIngressTarget(cr)}, err
+	},
+	serving:     func(cr *pqcv1alpha1.SecureSignPQC) { cr.Status.TSA.URL = TSAURL(cr) },
+	externalURL: func(cr *pqcv1alpha1.SecureSignPQC) *string { return &cr.Status.TSA.ExternalURL },
+}, {
+	what: "identity log", ready: pqcv1alpha1.ConditionRekorReady, capability: versions.CapabilityRekor,
+	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Rekor.IsEnabled() },
+	conditions: []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady,
+		pqcv1alpha1.ConditionRekorShardRotation},
+	reconcile:   (*SecureSignPQCReconciler).reconcileRekor,
+	externalURL: func(cr *pqcv1alpha1.SecureSignPQC) *string { return &cr.Status.Rekor.ExternalURL },
+}}
+
+// reconcileComponents converges each enabled component on its own: one that
+// fails or is refused does not hold up the others' rollouts, rotations and
+// retirements. It reports whether all are available, and each one's error.
+func (r *SecureSignPQCReconciler) reconcileComponents(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile) (bool, []error) {
+	ready := true
+	var errs []error
+	for _, c := range components {
+		ok, err := r.reconcileComponent(ctx, cr, profile, c)
+		ready = ready && ok
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return ready, errs
+}
+
+// reconcileComponent reports whether c is available. A disabled component,
+// or one the profile lacks, holds nothing back.
+func (r *SecureSignPQCReconciler) reconcileComponent(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile, c component) (bool, error) {
+	if !c.enabled(cr) {
+		// Nothing runs for these conditions to describe.
+		for _, t := range c.conditions {
+			meta.RemoveStatusCondition(&cr.Status.Conditions, t)
+		}
+		return true, nil
+	}
+	if !profile.Has(c.capability) {
+		return true, nil
+	}
+	ro, ingresses, err := c.reconcile(r, ctx, cr, profile)
+	if err != nil {
+		return false, err
+	}
+	setComponent(cr, c.ready, ro, c.what)
+	if ro.available && c.serving != nil {
+		c.serving(cr)
+	}
+	return ro.available, r.reconcileIngress(ctx, cr, ingresses, ro.available, c.externalURL(cr))
+}
+
+// sortErrors separates refusals, which are not failures, from failures. It
+// also reports whether any failure is worth retrying: an unusable signer
+// Secret is not.
+func sortErrors(errs []error) (blocked *blockedError, failed error, retry bool) {
+	var fails []error
+	for _, err := range errs {
+		if b, ok := errors.AsType[*blockedError](err); ok {
+			if blocked == nil {
+				blocked = b
+			}
+			continue
+		}
+		fails = append(fails, err)
+		if _, ok := errors.AsType[*invalidSignerError](err); !ok {
+			retry = true
+		}
+	}
+	switch len(fails) {
+	case 0:
+	case 1:
+		failed = fails[0]
+	default:
+		failed = errors.Join(fails...)
+	}
+	return blocked, failed, retry
+}
+
+// failPass records a pass in which a component failed, showing any refusal
+// on Ready without ending the run of failures.
+func (r *SecureSignPQCReconciler) failPass(ctx context.Context, orig, cr *pqcv1alpha1.SecureSignPQC, blocked *blockedError, failed error, retry bool) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+	if blocked != nil {
+		// Not setBlocked: that would end the run of failures the other
+		// component is still in.
+		setCondition(cr, metav1.Condition{
+			Type: pqcv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+			Reason: blocked.reason, Message: blocked.msg,
+		})
+	}
+	r.recordFailure(ctx, cr, failed)
+	if err := r.applyStatus(ctx, orig, cr); err != nil {
+		log.Error(err, "status update after reconcile failure")
+	}
+	if !retry {
+		// Retrying cannot fix a bad Secret; its watch event requeues
+		// this instance once someone does.
+		log.Error(failed, "signer secret unusable")
+		return ctrl.Result{}, nil
+	}
+	return ctrl.Result{}, failed
 }
 
 // setCondition sets c on cr, observed at cr's current generation, so a
