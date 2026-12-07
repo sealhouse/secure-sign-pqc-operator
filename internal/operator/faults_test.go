@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -36,7 +37,9 @@ type faults struct {
 	mu sync.Mutex
 	// deploymentApply, when set, is returned by every Deployment apply.
 	deploymentApply error
-	applies         atomic.Int32
+	// named, by Deployment name, is returned by that Deployment's applies.
+	named   map[string]error
+	applies atomic.Int32
 	// statusApply, when set, makes every status apply, given as apply.
 	statusApply func(apply func() error) error
 }
@@ -44,6 +47,17 @@ type faults struct {
 func (f *faults) set(err error) {
 	f.mu.Lock()
 	f.deploymentApply = err
+	f.mu.Unlock()
+}
+
+// setFor makes the applies of the Deployment name return err, or succeed
+// again when err is nil.
+func (f *faults) setFor(name string, err error) {
+	f.mu.Lock()
+	if f.named == nil {
+		f.named = map[string]error{}
+	}
+	f.named[name] = err
 	f.mu.Unlock()
 }
 
@@ -69,10 +83,13 @@ func (f *faults) newClient(cfg *rest.Config, opts client.Options) (client.Client
 	}
 	return interceptor.NewClient(withWatch{c, w}, interceptor.Funcs{
 		Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-			if _, ok := obj.(*appsv1ac.DeploymentApplyConfiguration); ok {
+			if d, ok := obj.(*appsv1ac.DeploymentApplyConfiguration); ok {
 				f.applies.Add(1)
 				f.mu.Lock()
 				err := f.deploymentApply
+				if named := f.named[ptr.Deref(d.Name, "")]; named != nil {
+					err = named
+				}
 				f.mu.Unlock()
 				if err != nil {
 					return err
@@ -198,6 +215,83 @@ func TestBlockedClearsDegraded(t *testing.T) {
 			return err
 		}
 		return conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionFalse, "")
+	})
+}
+
+// A failing or refused TSA leaves the identity log to converge, and the
+// other way round.
+func TestComponentsConvergeIndependently(t *testing.T) {
+	freshEnv(t)
+	ctx := context.Background()
+	f := &faults{}
+	startOperator(t, createNamespace(t, "op"), func(o *Options) { o.Manager.NewClient = f.newClient })
+	tsa := controller.TSAName("demo")
+	instance := func(ns string) {
+		t.Helper()
+		cr := newLogInstance(ns)
+		cr.Spec.Fulcio.Enabled = true
+		if err := k8s.Create(ctx, cr); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("TSA failing", func(t *testing.T) {
+		ns := createNamespace(t, "tsa-failing")
+		f.setFor(tsa, apierrors.NewInternalError(fmt.Errorf("injected")))
+		defer f.setFor(tsa, nil)
+		instance(ns)
+		markLogAvailable(t, ns)
+		eventually(t, 30*time.Second, "log available while the TSA fails", func() error {
+			cr := getCR(t, ns)
+			if err := conditionIs(cr, pqcv1alpha1.ConditionRekorReady, metav1.ConditionTrue, "Available"); err != nil {
+				return err
+			}
+			return conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionTrue, "InternalError")
+		})
+		f.setFor(tsa, nil)
+		markAvailable(t, ns)
+		eventually(t, 30*time.Second, "Ready once the TSA recovers", func() error {
+			cr := getCR(t, ns)
+			if err := conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionFalse, ""); err != nil {
+				return err
+			}
+			return conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady")
+		})
+	})
+
+	t.Run("TSA refused", func(t *testing.T) {
+		ns := createNamespace(t, "tsa-refused")
+		f.setFor(tsa, apierrors.NewInvalid(schema.GroupKind{Group: "apps", Kind: "Deployment"}, tsa, nil))
+		defer f.setFor(tsa, nil)
+		instance(ns)
+		markLogAvailable(t, ns)
+		eventually(t, 30*time.Second, "log available while the TSA is refused", func() error {
+			cr := getCR(t, ns)
+			if err := conditionIs(cr, pqcv1alpha1.ConditionRekorReady, metav1.ConditionTrue, "Available"); err != nil {
+				return err
+			}
+			if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionFalse, "InvalidPodOptions"); err != nil {
+				return err
+			}
+			return conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionFalse, "")
+		})
+	})
+
+	t.Run("TSA refused and log failing", func(t *testing.T) {
+		ns := createNamespace(t, "both")
+		f.setFor(tsa, apierrors.NewInvalid(schema.GroupKind{Group: "apps", Kind: "Deployment"}, tsa, nil))
+		f.setFor(shardDeployment, apierrors.NewServiceUnavailable("injected"))
+		defer f.setFor(tsa, nil)
+		defer f.setFor(shardDeployment, nil)
+		instance(ns)
+		// The refusal shows, and does not end the log's run of failures.
+		eventually(t, 30*time.Second, "refused and Degraded", func() error {
+			cr := getCR(t, ns)
+			if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionFalse, "InvalidPodOptions"); err != nil {
+				return err
+			}
+			return conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionTrue, "ServiceUnavailable")
+		})
 	})
 }
 
