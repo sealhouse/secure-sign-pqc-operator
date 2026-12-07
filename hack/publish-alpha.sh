@@ -95,6 +95,7 @@ csv="$("${kustomize}" build "${repo}/config/default" \
 docker build -q -f "${dist}/bundle/bundle.Dockerfile" -t "${registry}/sealhouse/${package}-bundle:v${version}" "${dist}/bundle" >/dev/null
 docker push -q "${registry}/sealhouse/${package}-bundle:v${version}" >/dev/null
 bundle_image="$(digest_ref "${package}-bundle" "v${version}")"
+"${ci}/hack/sign-image.sh" "${bundle_image}"
 echo "bundle ${bundle_image} (${csv}${prev_csv:+, replaces ${prev_csv}})" >&2
 
 # 3. Catalog.
@@ -123,6 +124,7 @@ docker build -q --build-arg OPM="${opm}" -f "${dist}/catalog/Containerfile" \
   -t "${registry}/sealhouse/pqc-catalog:${catalog_tag}" "${dist}/catalog" >/dev/null
 docker push -q "${registry}/sealhouse/pqc-catalog:${catalog_tag}" >/dev/null
 catalog_image="$(digest_ref pqc-catalog "${catalog_tag}")"
+"${ci}/hack/sign-image.sh" "${catalog_image}"
 echo "catalog ${catalog_image}" >&2
 
 cat > "${dist}/alpha.env" <<ENV
