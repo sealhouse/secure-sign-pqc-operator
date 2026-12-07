@@ -6,6 +6,11 @@ on:
 
 permissions: {}
 
+# The alpha must not move between one run's publish and its promote.
+concurrency:
+  group: sealhouse-merge
+  cancel-in-progress: false
+
 jobs:
   merge:
     permissions:
@@ -15,7 +20,10 @@ jobs:
     uses: sealhouse/ci/.github/workflows/merge.yaml@ce2b2fb394d967627bc77b84d6be9dd1ecf61a1b
     with:
       ci-ref: ce2b2fb394d967627bc77b84d6be9dd1ecf61a1b
-      publish: merge-publish
+      publish: merge-prepare
+      upgrade: merge-upgrade
+      promote: merge-promote
+      max-parallel: ${{ fromJSON(vars.SEALHOUSE_KIND_PARALLEL || '4') }}
     secrets:
       dispatch-app-id: ${{ secrets.SEALHOUSE_DISPATCH_APP_ID }}
       dispatch-app-key: ${{ secrets.SEALHOUSE_DISPATCH_APP_KEY }}
