@@ -450,33 +450,22 @@ func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alp
 		setTSAKeys(cr, st, records, current, older, ro.available, nil)
 		return ro, nil
 	}
-	// Every pod uses the current signer: retire the rest. The CA records
-	// are marked first and status is written before any key is deleted.
-	if err := r.markCAsRetired(ctx, cr, tsaCA, st, now); err != nil {
+	// Every pod uses the current signer: retire the rest.
+	err = r.retireAfterRollout(ctx, cr, tsaCA, st, now,
+		func(records []chainRecord) { setTSAKeys(cr, st, records, current, nil, true, older) },
+		func() error {
+			for _, s := range older {
+				err := r.Delete(ctx, s.secret, client.Preconditions{UID: &s.secret.UID})
+				if err != nil && !apierrors.IsNotFound(err) {
+					return err
+				}
+				logf.FromContext(ctx).Info("retired TSA signer", "secret", s.secret.Name, "generation", s.generation, "ca", s.ca.String())
+			}
+			return nil
+		})
+	if err != nil {
 		return rollout{}, err
 	}
-	if records, err = r.ensureChainRecords(ctx, cr, tsaCA, st); err != nil {
-		return rollout{}, err
-	}
-	base := cr.DeepCopy()
-	setTSAKeys(cr, st, records, current, nil, true, older)
-	if err := r.applyStatus(ctx, base, cr); err != nil {
-		return rollout{}, err
-	}
-	for _, s := range older {
-		err := r.Delete(ctx, s.secret, client.Preconditions{UID: &s.secret.UID})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return rollout{}, err
-		}
-		logf.FromContext(ctx).Info("retired TSA signer", "secret", s.secret.Name, "generation", s.generation, "ca", s.ca.String())
-	}
-	if err := r.retireCAs(ctx, tsaCA, st); err != nil {
-		return rollout{}, err
-	}
-	if err := r.publishCARoot(ctx, cr, tsaCA, records, st.target.ca); err != nil {
-		return rollout{}, err
-	}
-	r.setRotation(cr, tsaCA, st)
 	return ro, nil
 }
 
