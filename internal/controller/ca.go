@@ -394,6 +394,41 @@ func (r *SecureSignPQCReconciler) retireCAs(ctx context.Context, c caComponent, 
 	return nil
 }
 
+// retireAfterRollout retires c's CAs other than the target, once every pod
+// uses it, in the order that keeps a key out of the trusted root before it
+// goes: the chain records are marked retired, setStatus's status is
+// written, retireKeys deletes the component's own keys, the CA keys are
+// deleted, and the trusted root is published without them. retireKeys may
+// be nil.
+func (r *SecureSignPQCReconciler) retireAfterRollout(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, c caComponent, st *caState, now time.Time,
+	setStatus func(records []chainRecord), retireKeys func() error) error {
+	if err := r.markCAsRetired(ctx, cr, c, st, now); err != nil {
+		return err
+	}
+	records, err := r.ensureChainRecords(ctx, cr, c, st)
+	if err != nil {
+		return err
+	}
+	base := cr.DeepCopy()
+	setStatus(records)
+	if err := r.applyStatus(ctx, base, cr); err != nil {
+		return err
+	}
+	if retireKeys != nil {
+		if err := retireKeys(); err != nil {
+			return err
+		}
+	}
+	if err := r.retireCAs(ctx, c, st); err != nil {
+		return err
+	}
+	if err := r.publishCARoot(ctx, cr, c, records, st.target.ca); err != nil {
+		return err
+	}
+	r.setRotation(cr, c, st)
+	return nil
+}
+
 // Reasons of the rotation conditions.
 const (
 	reasonNoRotation   = "NoRotation"
