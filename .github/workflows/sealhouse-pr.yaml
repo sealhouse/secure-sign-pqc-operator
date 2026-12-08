@@ -8,9 +8,9 @@ permissions: {}
 
 jobs:
   pr:
-    uses: sealhouse/ci/.github/workflows/pr.yaml@400431251b041701597a75bd9ca69109ddb07052
+    uses: sealhouse/ci/.github/workflows/pr.yaml@71900dd23fe5336de574f02605c03603dcc8cdbc
     with:
-      ci-ref: 400431251b041701597a75bd9ca69109ddb07052
+      ci-ref: 71900dd23fe5336de574f02605c03603dcc8cdbc
       lint: lint
       e2e: test-e2e
     secrets:
