@@ -1,0 +1,140 @@
+{
+  "buddy-pipeline": {
+    "DefaultTemplateValues": {
+      "base_url": "https://app.buddy.works",
+      "ref": "",
+      "revision": ""
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}/pipelines/pipeline/{{.pipeline_id}}",
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryURI": "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}",
+      "SourceRepositoryDigest": "revision",
+      "SourceRepositoryRef": "ref",
+      "SourceRepositoryOwnerURI": "{{.base_url}}/{{.workspace_domain}}",
+      "BuildTrigger": "triggered_on",
+      "RunInvocationURI": "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}/pipelines/pipeline/{{.pipeline_id}}/execution/{{.execution_id}}"
+    },
+    "SubjectAlternativeNameTemplate": "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}/pipelines/pipeline/{{.pipeline_id}}"
+  },
+  "buildkite-job": {
+    "DefaultTemplateValues": {
+      "url": "https://buildkite.com"
+    },
+    "ExtensionTemplates": {
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryDigest": "build_commit",
+      "BuildTrigger": "build_source",
+      "RunInvocationURI": "{{.url}}/{{.organization_slug}}/{{.pipeline_slug}}/builds/{{.build_number}}#{{.job_id}}"
+    },
+    "SubjectAlternativeNameTemplate": "{{.url}}/{{.organization_slug}}/{{.pipeline_slug}}"
+  },
+  "carabiner-identity": {
+    "DefaultTemplateValues": {
+      "namespace": "",
+      "pipeline_ref": "",
+      "pipeline_run_url": "",
+      "ref": "",
+      "repository_id": "",
+      "repository_url": "",
+      "repository_visibility": "",
+      "runner_environment": "",
+      "sha": "",
+      "trigger": ""
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "pipeline_ref",
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryURI": "repository_url",
+      "SourceRepositoryDigest": "sha",
+      "SourceRepositoryRef": "ref",
+      "SourceRepositoryIdentifier": "repository_id",
+      "SourceRepositoryOwnerURI": "namespace",
+      "BuildConfigURI": "pipeline_ref",
+      "BuildTrigger": "trigger",
+      "RunInvocationURI": "pipeline_run_url",
+      "SourceRepositoryVisibilityAtSigning": "repository_visibility"
+    },
+    "SubjectAlternativeNameTemplate": "{{ .sub }}"
+  },
+  "circleci-job": {
+    "DefaultTemplateValues": {
+      "api_url": "https://circleci.com/api/v2",
+      "platform_url": "https://app.circleci.com/"
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "{{.api_url}}/projects/{{(index . \"oidc.circleci.com/project-id\")}}/pipeline-definitions/{{(index . \"oidc.circleci.com/pipeline-definition-id\")}}",
+      "RunnerEnvironment": "{{if eq (index . \"oidc.circleci.com/ssh-rerun\") \"true\"}}ssh-rerun{{ else }}\"\"{{end}}",
+      "SourceRepositoryURI": "{{index . \"oidc.circleci.com/vcs-origin\"}}",
+      "SourceRepositoryRef": "{{index . \"oidc.circleci.com/vcs-ref\"}}",
+      "BuildConfigURI": "{{.api_url}}/pipeline/{{(index . \"oidc.circleci.com/pipeline-id\")}}/config",
+      "RunInvocationURI": "{{.platform_url}}/workflow/{{(index . \"oidc.circleci.com/workflow-id\")}}/job/{{(index . \"oidc.circleci.com/job-id\")}}"
+    },
+    "SubjectAlternativeNameTemplate": "{{.api_url}}/projects/{{(index . \"oidc.circleci.com/project-id\")}}/pipeline-definitions/{{(index . \"oidc.circleci.com/pipeline-definition-id\")}}"
+  },
+  "codefresh-workflow": {
+    "DefaultTemplateValues": {
+      "platform_url": "https://g.codefresh.io",
+      "runner_environment": "",
+      "scm_ref": "",
+      "scm_repo_url": ""
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "{{.platform_url}}/build/{{ .workflow_id }}",
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryURI": "scm_repo_url",
+      "SourceRepositoryRef": "scm_ref",
+      "BuildConfigURI": "{{.platform_url}}/api/pipelines/{{ .pipeline_id }}",
+      "RunInvocationURI": "{{.platform_url}}/build/{{ .workflow_id }}"
+    },
+    "SubjectAlternativeNameTemplate": "{{.platform_url}}/{{.account_name}}/{{.pipeline_name}}:{{.account_id}}/{{.pipeline_id}}"
+  },
+  "github-workflow": {
+    "DefaultTemplateValues": {
+      "environment": "",
+      "url": "https://github.com"
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "{{ .url }}/{{ .job_workflow_ref }}",
+      "BuildSignerDigest": "job_workflow_sha",
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryURI": "{{ .url }}/{{ .repository }}",
+      "SourceRepositoryDigest": "sha",
+      "SourceRepositoryRef": "ref",
+      "SourceRepositoryIdentifier": "repository_id",
+      "SourceRepositoryOwnerURI": "{{ .url }}/{{ .repository_owner }}",
+      "SourceRepositoryOwnerIdentifier": "repository_owner_id",
+      "BuildConfigURI": "{{ .url }}/{{ .workflow_ref }}",
+      "BuildConfigDigest": "workflow_sha",
+      "BuildTrigger": "event_name",
+      "RunInvocationURI": "{{ .url }}/{{ .repository }}/actions/runs/{{ .run_id }}/attempts/{{ .run_attempt }}",
+      "SourceRepositoryVisibilityAtSigning": "repository_visibility",
+      "DeploymentEnvironment": "environment"
+    },
+    "SubjectAlternativeNameTemplate": "{{ .url }}/{{ .job_workflow_ref }}"
+  },
+  "gitlab-pipeline": {
+    "DefaultTemplateValues": {
+      "environment": "",
+      "url": "https://gitlab.com"
+    },
+    "ExtensionTemplates": {
+      "BuildSignerURI": "https://{{ .ci_config_ref_uri }}",
+      "BuildSignerDigest": "ci_config_sha",
+      "RunnerEnvironment": "runner_environment",
+      "SourceRepositoryURI": "{{ .url }}/{{ .project_path }}",
+      "SourceRepositoryDigest": "sha",
+      "SourceRepositoryRef": "refs/{{if eq .ref_type \"branch\"}}heads/{{ else }}tags/{{end}}{{ .ref }}",
+      "SourceRepositoryIdentifier": "project_id",
+      "SourceRepositoryOwnerURI": "{{ .url }}/{{ .namespace_path }}",
+      "SourceRepositoryOwnerIdentifier": "namespace_id",
+      "BuildConfigURI": "https://{{ .ci_config_ref_uri }}",
+      "BuildConfigDigest": "ci_config_sha",
+      "BuildTrigger": "pipeline_source",
+      "RunInvocationURI": "{{ .url }}/{{ .project_path }}/-/jobs/{{ .job_id }}",
+      "SourceRepositoryVisibilityAtSigning": "project_visibility",
+      "DeploymentEnvironment": "environment"
+    },
+    "SubjectAlternativeNameTemplate": "https://{{ .ci_config_ref_uri }}"
+  }
+}

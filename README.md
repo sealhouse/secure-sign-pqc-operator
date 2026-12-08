@@ -52,8 +52,11 @@ by default), and each shard has:
   `<name>-rekor-<n>` serves the shard there.
   Otherwise it is the shard's Service, in-cluster only; a shard created
   before the Ingress was enabled stays there, and the next one gets a host.
-- No OIDC issuers yet: entries are signed with public keys (ML-DSA-44 or
-  Ed25519).
+- Entries signed with public keys (ML-DSA-44 or Ed25519), and with OIDC
+  tokens from the issuers in `spec.oidc`, none by default (see
+  [Signer identities](#signer-identities)). Only the pod taking entries
+  reads them, and only for an in-cluster issuer does it mount its service
+  account token. A change replaces that pod; frozen shards are left alone.
 - With `spec.rekor.ingress.enabled`, an Ingress `<name>-rekor` at
   `<name>-rekor-<namespace>.<domain>`, or `spec.rekor.ingress.host` if
   set, that takes entries, `/api/v2/log/entries` only, for the shard that
@@ -103,6 +106,32 @@ Warning event, and starts once it is.
 Service names longer than 63 characters, such as `<name>-rekor-<n>` for a
 long instance name, keep as much of the instance name as fits, then a hash
 of it.
+
+### Signer identities
+
+`spec.oidc` lists the OIDC issuers whose tokens identify signers, in
+Fulcio's issuer configuration, which Rekor shares. Every service that
+takes tokens reads the same list.
+
+- Each of `spec.oidc.issuers` has an `issuerURL`, the `clientID` its
+  tokens carry as their audience, a `type` (`email`, `kubernetes` or
+  `ci-provider`) and optionally a `caCert` bundle for its endpoints; a
+  bundle that is not certificates alone leaves `Ready` False with reason
+  `InvalidOIDCIssuer`.
+- One issuer, of type `kubernetes`, can set `inCluster` for the cluster's
+  own service account tokens: the service reads its keys from the API
+  server with its pod's service account token and the cluster CA, and
+  sends that token to no other issuer. Without an `issuerURL` it takes the
+  issuer the cluster reports when the pod starts.
+- A `ci-provider` issuer names its `ciProvider`, which maps the token's
+  claims to the signer's identity and claims. The built-in providers are
+  Fulcio's: `buddy-pipeline`, `buildkite-job`, `carabiner-identity`,
+  `circleci-job`, `codefresh-workflow`, `github-workflow` and
+  `gitlab-pipeline`. `spec.oidc.ciProviders` adds others, or replaces a
+  built-in one, with a `subjectAlternativeNameTemplate`,
+  `extensionTemplates` keyed by Fulcio's extension names, and
+  `defaultTemplateValues`. An unknown provider or a template that does not
+  parse leaves `Ready` False with reason `InvalidOIDCIssuer`.
 
 ### Certificate signing
 

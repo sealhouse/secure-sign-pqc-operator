@@ -77,6 +77,145 @@ spec:
                 - message: fulcio cannot be disabled
                   rule: '!has(oldSelf.enabled) || !oldSelf.enabled || (has(self.enabled)
                     && self.enabled)'
+              oidc:
+                description: |-
+                  oidc is the OIDC issuers whose tokens identify signers, for every
+                  service that takes tokens.
+                properties:
+                  ciProviders:
+                    description: |-
+                      ciProviders adds CI providers for ci-provider issuers to name, or
+                      replaces a built-in one of the same name. The built-in providers are
+                      buddy-pipeline, buildkite-job, carabiner-identity, circleci-job,
+                      codefresh-workflow, github-workflow and gitlab-pipeline.
+                    items:
+                      description: |-
+                        CIProvider maps a CI provider's token claims to the signer's identity and
+                        claims, as Fulcio's CI issuer metadata does. Each
+                        template is a claim name or a Go template over the claims.
+                      properties:
+                        defaultTemplateValues:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            defaultTemplateValues are claim values the templates use when the
+                            token lacks the claim.
+                          maxProperties: 64
+                          type: object
+                        extensionTemplates:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            extensionTemplates maps Fulcio's extension names, such as
+                            source-repository-uri, to their templates.
+                          maxProperties: 32
+                          type: object
+                          x-kubernetes-validations:
+                          - message: extensionTemplates keys are Fulcio's extension
+                              names
+                            rule: self.all(k, k in ['build-signer-uri', 'build-signer-digest',
+                              'runner-environment', 'source-repository-uri', 'source-repository-digest',
+                              'source-repository-ref', 'source-repository-identifier',
+                              'source-repository-owner-uri', 'source-repository-owner-identifier',
+                              'build-config-uri', 'build-config-digest', 'build-trigger',
+                              'run-invocation-uri', 'source-repository-visibility-at-signing',
+                              'deployment-environment', 'subject'])
+                        name:
+                          description: name is what ci-provider issuers set as their
+                            ciProvider.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        subjectAlternativeNameTemplate:
+                          description: subjectAlternativeNameTemplate is the identity.
+                          maxLength: 1024
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - subjectAlternativeNameTemplate
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  issuers:
+                    description: |-
+                      issuers are the issuers whose tokens identify signers. A change
+                      replaces the pods that read them.
+                    items:
+                      description: OIDCIssuer is an OIDC issuer a service accepts
+                        tokens from.
+                      properties:
+                        caCert:
+                          description: |-
+                            caCert is a PEM bundle trusted for the issuer's discovery and keys
+                            endpoints, in addition to the system roots.
+                          maxLength: 65536
+                          type: string
+                        ciProvider:
+                          description: |-
+                            ciProvider names the CI provider of a ci-provider issuer: a built-in
+                            one or one in ciProviders.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        clientID:
+                          description: clientID is the audience the tokens must carry.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        inCluster:
+                          description: |-
+                            inCluster marks the issuer of the cluster's own service account
+                            tokens. The service reads its keys from the cluster's API server with
+                            its own service account token and the cluster CA, and sends that
+                            token to no other issuer.
+                          type: boolean
+                        issuerURL:
+                          description: |-
+                            issuerURL is the issuer, as in the tokens' iss claim. An in-cluster
+                            issuer without it takes the issuer the cluster reports when the
+                            service starts.
+                          maxLength: 512
+                          pattern: ^https://[^\s]+$
+                          type: string
+                        type:
+                          description: |-
+                            type is how a token becomes an identity: email uses the email claim,
+                            kubernetes the service account, and ci-provider the claims its CI
+                            provider maps.
+                          enum:
+                          - email
+                          - kubernetes
+                          - ci-provider
+                          type: string
+                      required:
+                      - clientID
+                      - type
+                      type: object
+                      x-kubernetes-validations:
+                      - message: issuerURL is required unless the issuer is in-cluster
+                        rule: has(self.issuerURL) || (has(self.inCluster) && self.inCluster)
+                      - message: an in-cluster issuer has type kubernetes
+                        rule: '!has(self.inCluster) || !self.inCluster || self.type
+                          == ''kubernetes'''
+                      - message: an in-cluster issuer uses the cluster CA, not caCert
+                        rule: '!has(self.inCluster) || !self.inCluster || !has(self.caCert)'
+                      - message: ciProvider is set exactly when type is ci-provider
+                        rule: (self.type == 'ci-provider') == has(self.ciProvider)
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: only one issuer can be in-cluster
+                      rule: self.filter(i, has(i.inCluster) && i.inCluster).size()
+                        <= 1
+                    - message: each issuerURL can be listed once
+                      rule: self.all(a, !has(a.issuerURL) || self.filter(b, has(b.issuerURL)
+                        && b.issuerURL == a.issuerURL).size() == 1)
+                type: object
               rekor:
                 default: {}
                 description: |-
