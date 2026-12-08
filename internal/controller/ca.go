@@ -58,6 +58,10 @@ type caComponent struct {
 	// rotationCondition is the condition type that is True while one of
 	// the component's CA rotations rolls out.
 	rotationCondition string
+	// retirementGrace is how long after a rollout something an old pod
+	// issued can still be used to sign; a retired intermediate's trusted
+	// root entry ends that long after.
+	retirementGrace time.Duration
 	// authorities is the list in a trusted root that holds the component's
 	// CAs, and url the endpoint its entries name.
 	authorities func(*prototrustroot.TrustedRoot) *[]*prototrustroot.CertificateAuthority

@@ -85,6 +85,9 @@ var tsaCA = caComponent{
 	roleIntermediate:  RoleTSAIntermediate,
 	roleChain:         RoleTSAChain,
 	rotationCondition: pqcv1alpha1.ConditionTSACARotation,
+	// A terminating pod timestamps until it exits, within the default
+	// termination grace period the TSA pods use.
+	retirementGrace: corev1.DefaultTerminationGracePeriodSeconds * time.Second,
 	authorities: func(tr *prototrustroot.TrustedRoot) *[]*prototrustroot.CertificateAuthority {
 		return &tr.TimestampAuthorities
 	},
