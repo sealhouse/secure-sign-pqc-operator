@@ -110,13 +110,8 @@ func (r *SecureSignPQCReconciler) listChainRecords(ctx context.Context, cr *pqcv
 	return records, nil
 }
 
-// retirementGrace is how long after a rollout an old pod can still sign:
-// a terminating pod serves until it exits, within the default termination
-// grace period the TSA pods use.
-const retirementGrace = corev1.DefaultTerminationGracePeriodSeconds * time.Second
-
 // markChainRetired records when the intermediate g stopped being used: the
-// end of the grace period after now, rounded up to the second, so no
+// end of c's retirement grace after now, rounded up to the second, so no
 // timestamp an old pod issued falls after its trusted root entry ends.
 func (r *SecureSignPQCReconciler) markChainRetired(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, c caComponent, g caGen, now time.Time) error {
 	var cm corev1.ConfigMap
@@ -127,7 +122,7 @@ func (r *SecureSignPQCReconciler) markChainRetired(ctx context.Context, cr *pqcv
 		return nil
 	}
 	patch := client.MergeFromWithOptions(cm.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	end := now.Add(retirementGrace).Truncate(time.Second).Add(time.Second)
+	end := now.Add(c.retirementGrace).Truncate(time.Second).Add(time.Second)
 	metav1.SetMetaDataAnnotation(&cm.ObjectMeta, AnnotationRetiredAt, end.UTC().Format(time.RFC3339))
 	return r.Patch(ctx, &cm, patch)
 }
