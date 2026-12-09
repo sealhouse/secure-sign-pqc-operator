@@ -499,13 +499,14 @@ http {
 `
 }
 
-// rekorOIDCConfig lists no OIDC issuers: entries are signed with public
-// keys until an issuer is configured.
-const rekorOIDCConfig = `{"OIDCIssuers":{}}`
+// rekorNoIssuers is the issuer file with none: entries are signed with
+// public keys only. A frozen shard's pods hash their configuration with it,
+// as they take no entries.
+const rekorNoIssuers = `{"OIDCIssuers":{}}`
 
-func rekorConfigData() map[string]string {
+func rekorConfigData(issuers string) map[string]string {
 	return map[string]string{
-		rekorOIDCConfigKey:      rekorOIDCConfig,
+		rekorOIDCConfigKey:      issuers,
 		rekorNginxConfKey:       rekorNginxConf(false),
 		rekorNginxFrozenConfKey: rekorNginxConf(true),
 	}
@@ -522,11 +523,11 @@ func configHash(data map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func rekorConfigMap(cr *pqcv1alpha1.SecureSignPQC) *corev1ac.ConfigMapApplyConfiguration {
+func rekorConfigMap(cr *pqcv1alpha1.SecureSignPQC, oidc oidcConfig) *corev1ac.ConfigMapApplyConfiguration {
 	return corev1ac.ConfigMap(RekorConfigName(cr.Name), cr.Namespace).
 		WithLabels(map[string]string{LabelName: rekorAppName, LabelInstance: cr.Name, LabelManagedBy: ManagedBy}).
 		WithOwnerReferences(ownerReference(cr)).
-		WithData(rekorConfigData())
+		WithData(rekorConfigData(oidc.file))
 }
 
 // rekorResources are the rekor-server container's requests and limits
@@ -549,8 +550,9 @@ var nginxResources = corev1.ResourceList{
 
 // rekorDeployment is a shard's Deployment: rekor-server and nginx, or nginx
 // alone once the shard is frozen, with no key mounted.
-func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, image, nginxImage, fips string, frozen bool) (*appsv1ac.DeploymentApplyConfiguration, error) {
+func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, image, nginxImage, fips string, frozen bool, oidc oidcConfig) (*appsv1ac.DeploymentApplyConfiguration, error) {
 	labels := rekorLabels(cr, rec.shard)
+	hash := configHash(rekorConfigData(rekorNoIssuers))
 	confKey := rekorNginxConfKey
 	if frozen {
 		confKey = rekorNginxFrozenConfKey
@@ -629,10 +631,12 @@ func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, im
 				WithItems(corev1ac.KeyToPath().WithKey(pki.KeyPEM).WithPath(pki.KeyPEM))),
 			corev1ac.Volume().WithName("tmp").WithEmptyDir(corev1ac.EmptyDirVolumeSource()),
 		)
+		oidc.addToPod(pod)
 		if err := applyPodOptions(pod, server, cr.Spec.Rekor.PodOptions, rekorResources); err != nil {
 			return nil, err
 		}
 		pod.WithContainers(server, nginx)
+		hash = configHash(rekorConfigData(oidc.file))
 	}
 
 	return appsv1ac.Deployment(RekorShardName(cr.Name, rec.shard), cr.Namespace).
@@ -646,7 +650,7 @@ func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, im
 			WithSelector(metav1ac.LabelSelector().WithMatchLabels(rekorSelector(cr, rec.shard))).
 			WithTemplate(corev1ac.PodTemplateSpec().
 				WithLabels(labels).
-				WithAnnotations(map[string]string{RekorConfigHashAnnotation: configHash(rekorConfigData())}).
+				WithAnnotations(map[string]string{RekorConfigHashAnnotation: hash}).
 				WithSpec(pod))), nil
 }
 
@@ -796,12 +800,13 @@ func (r *SecureSignPQCReconciler) reconcileRekor(ctx context.Context, cr *pqcv1a
 		fmt.Sprintf("Rekor shard %d", plan.newest)); err != nil {
 		return rollout{}, nil, err
 	}
-	if err := r.Apply(ctx, rekorConfigMap(cr), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
+	oidc, err := r.applyRekorConfig(ctx, cr)
+	if err != nil {
 		return rollout{}, nil, err
 	}
 
 	newest := records[0]
-	if err := r.applyShard(ctx, cr, newest, keys[newest.shard].secret, image, nginxImage, fips, false); err != nil {
+	if err := r.applyShard(ctx, cr, newest, keys[newest.shard].secret, image, nginxImage, fips, false, oidc); err != nil {
 		return rollout{}, nil, err
 	}
 	ro, err := r.shardRollout(ctx, cr, newest.shard, image)
@@ -817,7 +822,7 @@ func (r *SecureSignPQCReconciler) reconcileRekor(ctx context.Context, cr *pqcv1a
 	froze := false
 	for _, l := range records[1:] {
 		frozen := l.shard != writer.shard
-		if err := r.applyShard(ctx, cr, l, keys[l.shard].secret, image, nginxImage, fips, frozen); err != nil {
+		if err := r.applyShard(ctx, cr, l, keys[l.shard].secret, image, nginxImage, fips, frozen, oidc); err != nil {
 			return rollout{}, nil, err
 		}
 		if !frozen || l.frozen() {
@@ -858,8 +863,18 @@ func (r *SecureSignPQCReconciler) reconcileRekor(ctx context.Context, cr *pqcv1a
 	return ro, rekorIngressTargets(cr, records, writer.shard), nil
 }
 
+// applyRekorConfig applies the configuration the shards mount, with the
+// issuers the one taking entries reads.
+func (r *SecureSignPQCReconciler) applyRekorConfig(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) (oidcConfig, error) {
+	oidc, err := loadOIDCConfig("spec.oidc.issuers", cr.Spec.OIDC.Issuers, cr.Spec.OIDC.CIProviders)
+	if err != nil {
+		return oidcConfig{}, err
+	}
+	return oidc, r.Apply(ctx, rekorConfigMap(cr, oidc), client.FieldOwner(FieldOwner), client.ForceOwnership)
+}
+
 // applyShard applies a shard's volume, Service and Deployment.
-func (r *SecureSignPQCReconciler) applyShard(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, l logRecord, keySecret, image, nginxImage, fips string, frozen bool) error {
+func (r *SecureSignPQCReconciler) applyShard(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, l logRecord, keySecret, image, nginxImage, fips string, frozen bool, oidc oidcConfig) error {
 	if err := r.Apply(ctx, rekorPVC(cr, l.shard), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		if apierrors.IsInvalid(err) {
 			return &blockedError{
@@ -872,7 +887,7 @@ func (r *SecureSignPQCReconciler) applyShard(ctx context.Context, cr *pqcv1alpha
 	if err := r.Apply(ctx, rekorService(cr, l.shard), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		return err
 	}
-	d, err := rekorDeployment(cr, l, keySecret, image, nginxImage, fips, frozen)
+	d, err := rekorDeployment(cr, l, keySecret, image, nginxImage, fips, frozen, oidc)
 	if err != nil {
 		return err
 	}

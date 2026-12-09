@@ -65,7 +65,7 @@ func testLogRecord(t *testing.T, shard int32, origin string) logRecord {
 func TestRekorDeployment(t *testing.T) {
 	cr := testInstance()
 	rec := testLogRecord(t, 1, "demo-rekor-1.ns.svc")
-	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", false)
+	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", false, oidcConfig{file: rekorNoIssuers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestRekorFrozenDeployment(t *testing.T) {
 	cr := testInstance()
 	cr.Spec.Rekor.NodeSelector = map[string]string{"disk": "ssd"}
 	rec := testLogRecord(t, 1, "demo-rekor-1.ns.svc")
-	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", true)
+	d, err := rekorDeployment(cr, rec, "demo-rekor-key-1", "rekor@sha256:1", "nginx@sha256:2", "on", true, oidcConfig{file: rekorNoIssuers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestRekorPodOptionsApplyToServer(t *testing.T) {
 	cr := testInstance()
 	cr.Spec.Rekor.NodeSelector = map[string]string{"disk": "ssd"}
 	cr.Spec.Rekor.Resources = &pqcv1alpha1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resourceQuantity("2Gi")}}
-	d, err := rekorDeployment(cr, testLogRecord(t, 1, "o"), "k", "r@sha256:1", "n@sha256:2", "auto", false)
+	d, err := rekorDeployment(cr, testLogRecord(t, 1, "o"), "k", "r@sha256:1", "n@sha256:2", "auto", false, oidcConfig{file: rekorNoIssuers})
 	if err != nil {
 		t.Fatal(err)
 	}

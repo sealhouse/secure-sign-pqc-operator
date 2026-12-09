@@ -61,6 +61,34 @@ type SecureSignPQCSpec struct {
 	// +kubebuilder:default={}
 	// +optional
 	Rekor RekorSpec `json:"rekor,omitzero"`
+
+	// oidc is the OIDC issuers whose tokens identify signers, for every
+	// service that takes tokens.
+	// +optional
+	OIDC OIDCSpec `json:"oidc,omitzero"`
+}
+
+// OIDCSpec is the OIDC issuers services accept tokens from, in Fulcio's
+// configuration, which Rekor shares.
+type OIDCSpec struct {
+	// issuers are the issuers whose tokens identify signers. A change
+	// replaces the pods that read them.
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:XValidation:rule="self.filter(i, has(i.inCluster) && i.inCluster).size() <= 1",message="only one issuer can be in-cluster"
+	// +kubebuilder:validation:XValidation:rule="self.all(a, !has(a.issuerURL) || self.filter(b, has(b.issuerURL) && b.issuerURL == a.issuerURL).size() == 1)",message="each issuerURL can be listed once"
+	// +optional
+	Issuers []OIDCIssuer `json:"issuers,omitempty"`
+
+	// ciProviders adds CI providers for ci-provider issuers to name, or
+	// replaces a built-in one of the same name. The built-in providers are
+	// buddy-pipeline, buildkite-job, carabiner-identity, circleci-job,
+	// codefresh-workflow, github-workflow and gitlab-pipeline.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	CIProviders []CIProvider `json:"ciProviders,omitempty"`
 }
 
 // RekorSpec configures the Rekor identity log.
@@ -96,6 +124,87 @@ type RekorSpec struct {
 	Ingress RekorIngressSpec `json:"ingress,omitzero"`
 
 	PodOptions `json:",inline"`
+}
+
+// OIDCIssuerType is how an issuer's tokens map to an identity.
+// +kubebuilder:validation:Enum=email;kubernetes;ci-provider
+type OIDCIssuerType string
+
+// OIDCIssuer is an OIDC issuer a service accepts tokens from.
+// +kubebuilder:validation:XValidation:rule="has(self.issuerURL) || (has(self.inCluster) && self.inCluster)",message="issuerURL is required unless the issuer is in-cluster"
+// +kubebuilder:validation:XValidation:rule="!has(self.inCluster) || !self.inCluster || self.type == 'kubernetes'",message="an in-cluster issuer has type kubernetes"
+// +kubebuilder:validation:XValidation:rule="!has(self.inCluster) || !self.inCluster || !has(self.caCert)",message="an in-cluster issuer uses the cluster CA, not caCert"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'ci-provider') == has(self.ciProvider)",message="ciProvider is set exactly when type is ci-provider"
+type OIDCIssuer struct {
+	// issuerURL is the issuer, as in the tokens' iss claim. An in-cluster
+	// issuer without it takes the issuer the cluster reports when the
+	// service starts.
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^https://[^\s]+$`
+	// +optional
+	IssuerURL string `json:"issuerURL,omitempty"`
+
+	// inCluster marks the issuer of the cluster's own service account
+	// tokens. The service reads its keys from the cluster's API server with
+	// its own service account token and the cluster CA, and sends that
+	// token to no other issuer.
+	// +optional
+	InCluster bool `json:"inCluster,omitempty"`
+
+	// clientID is the audience the tokens must carry.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	ClientID string `json:"clientID"`
+
+	// type is how a token becomes an identity: email uses the email claim,
+	// kubernetes the service account, and ci-provider the claims its CI
+	// provider maps.
+	// +required
+	Type OIDCIssuerType `json:"type"`
+
+	// ciProvider names the CI provider of a ci-provider issuer: a built-in
+	// one or one in ciProviders.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +optional
+	CIProvider string `json:"ciProvider,omitempty"`
+
+	// caCert is a PEM bundle trusted for the issuer's discovery and keys
+	// endpoints, in addition to the system roots.
+	// +kubebuilder:validation:MaxLength=65536
+	// +optional
+	CACert string `json:"caCert,omitempty"`
+}
+
+// CIProvider maps a CI provider's token claims to the signer's identity and
+// claims, as Fulcio's CI issuer metadata does. Each
+// template is a claim name or a Go template over the claims.
+type CIProvider struct {
+	// name is what ci-provider issuers set as their ciProvider.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
+
+	// subjectAlternativeNameTemplate is the identity.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	SubjectAlternativeNameTemplate string `json:"subjectAlternativeNameTemplate"`
+
+	// extensionTemplates maps Fulcio's extension names, such as
+	// source-repository-uri, to their templates.
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k in ['build-signer-uri', 'build-signer-digest', 'runner-environment', 'source-repository-uri', 'source-repository-digest', 'source-repository-ref', 'source-repository-identifier', 'source-repository-owner-uri', 'source-repository-owner-identifier', 'build-config-uri', 'build-config-digest', 'build-trigger', 'run-invocation-uri', 'source-repository-visibility-at-signing', 'deployment-environment', 'subject'])",message="extensionTemplates keys are Fulcio's extension names"
+	// +optional
+	ExtensionTemplates map[string]string `json:"extensionTemplates,omitempty"`
+
+	// defaultTemplateValues are claim values the templates use when the
+	// token lacks the claim.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	DefaultTemplateValues map[string]string `json:"defaultTemplateValues,omitempty"`
 }
 
 // RekorIngressSpec is the identity log's Ingresses. Their hosts are under

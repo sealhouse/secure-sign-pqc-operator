@@ -15,3 +15,6 @@
 
 # Embedded per-version image pins
 !versions/*/images.env
+
+# Embedded built-in CI providers
+!internal/controller/ci_providers.json
