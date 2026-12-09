@@ -17,9 +17,9 @@ jobs:
       packages: write
       # The merge lane signs the images it pushes, keylessly.
       id-token: write
-    uses: sealhouse/ci/.github/workflows/merge.yaml@7635de199e1c362761d919ee265e67a1e8ff2016
+    uses: sealhouse/ci/.github/workflows/merge.yaml@7ffee2f7c149a4ac09d84731e602efd46db0ad98
     with:
-      ci-ref: 7635de199e1c362761d919ee265e67a1e8ff2016
+      ci-ref: 7ffee2f7c149a4ac09d84731e602efd46db0ad98
       publish: merge-prepare
       upgrade: merge-upgrade
       promote: merge-promote
