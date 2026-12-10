@@ -87,7 +87,8 @@ func TestReconcileAllExpiry(t *testing.T) {
 // removes it with its own conditions.
 func TestComponentsExpiry(t *testing.T) {
 	for _, c := range components {
-		if want := c.capability == versions.CapabilityTSA; c.certificates != want {
+		want := c.capability == versions.CapabilityTSA || c.capability == versions.CapabilityFulcio
+		if c.certificates != want {
 			t.Errorf("%s: certificates %v", c.what, c.certificates)
 		}
 		if slices.Contains(c.conditions, pqcv1alpha1.ConditionCertificatesExpiring) {

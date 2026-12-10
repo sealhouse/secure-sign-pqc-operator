@@ -6,6 +6,11 @@ spec:
   version: "2.0"
   fulcio:
     enabled: true
+  oidc:
+    issuers:
+      - issuerURL: https://your-oidc-issuer-url
+        clientID: trusted-artifact-signer
+        type: email
   tsa:
     signing:
       algorithm: ML-DSA-65

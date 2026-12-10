@@ -33,6 +33,7 @@ spec:
     - post-quantum
     - ml-dsa
     - timestamp
+    - fulcio
   maturity: alpha
   minKubeVersion: 1.33.0
   # The OLM v1 lane installs cluster-wide, so AllNamespaces is the only mode.

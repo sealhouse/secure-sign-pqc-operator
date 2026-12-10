@@ -110,6 +110,7 @@ func TestSoak(t *testing.T) {
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
 			Version: "2.0",
 			Fulcio:  pqcv1alpha1.FulcioSpec{Enabled: true},
+			OIDC:    fulcioOIDCSpec(),
 			TSA:     pqcv1alpha1.TSASpec{Signing: pqcv1alpha1.SigningSpec{Algorithm: pqcv1alpha1.MLDSA65}},
 			Rekor:   pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},

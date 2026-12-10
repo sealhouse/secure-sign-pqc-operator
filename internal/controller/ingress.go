@@ -84,6 +84,13 @@ func tsaIngressTarget(cr *pqcv1alpha1.SecureSignPQC) ingressTarget {
 	}
 }
 
+func fulcioIngressTarget(cr *pqcv1alpha1.SecureSignPQC) ingressTarget {
+	return ingressTarget{
+		spec: cr.Spec.Fulcio.Ingress, field: "spec.fulcio.ingress", name: FulcioName(cr.Name), service: FulcioName(cr.Name),
+		labels: fulcioLabels(cr), condition: pqcv1alpha1.ConditionFulcioIngressReady,
+	}
+}
+
 // ingressHost is the target's host, or <name>-<namespace> under its domain
 // or OpenShift's.
 func (r *SecureSignPQCReconciler) ingressHost(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, tgt ingressTarget, openshift bool) (string, error) {

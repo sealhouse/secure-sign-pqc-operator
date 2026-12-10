@@ -32,16 +32,7 @@ const rekorAudience = "sealhouse-e2e-rekor"
 // with its own, show the log loads their metadata.
 func TestRekorClusterIssuer(t *testing.T) {
 	ctx := t.Context()
-	raw, err := clientset.RESTClient().Get().AbsPath("/.well-known/openid-configuration").DoRaw(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Issuer string `json:"issuer"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || doc.Issuer == "" {
-		t.Fatalf("the cluster's service account issuer is %q: %v", doc.Issuer, err)
-	}
+	issuerURL := clusterIssuerURL(t)
 
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "e2e-oidc",
@@ -120,7 +111,7 @@ func TestRekorClusterIssuer(t *testing.T) {
 	}
 	claims := string(pr.ExtraData)
 	identity := "https://kubernetes.io/namespaces/" + namespace + "/serviceaccounts/default"
-	for _, want := range []string{"issuer:" + doc.Issuer, "identity:" + identity} {
+	for _, want := range []string{"issuer:" + issuerURL, "identity:" + identity} {
 		if !strings.Contains(claims, want) {
 			t.Errorf("entry claims %q lack %q", claims, want)
 		}
@@ -129,4 +120,21 @@ func TestRekorClusterIssuer(t *testing.T) {
 	if raw, code, _ := write("another-audience"); code != 400 {
 		t.Errorf("token for another audience: HTTP %d: %s", code, raw)
 	}
+}
+
+// clusterIssuerURL returns the service account issuer advertised by the API server.
+func clusterIssuerURL(t *testing.T) string {
+	t.Helper()
+	ctx := t.Context()
+	raw, err := clientset.RESTClient().Get().AbsPath("/.well-known/openid-configuration").DoRaw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Issuer string `json:"issuer"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Issuer == "" {
+		t.Fatalf("the cluster's service account issuer is %q: %v", doc.Issuer, err)
+	}
+	return doc.Issuer
 }

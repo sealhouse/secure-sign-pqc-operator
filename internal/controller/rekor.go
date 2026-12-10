@@ -894,7 +894,7 @@ func (r *SecureSignPQCReconciler) applyShard(ctx context.Context, cr *pqcv1alpha
 	if err := r.Apply(ctx, d, client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		if apierrors.IsInvalid(err) {
 			return &blockedError{
-				reason: "InvalidPodOptions",
+				reason: reasonInvalidPodOptions,
 				msg:    fmt.Sprintf("the Rekor Deployment was refused; check spec.rekor's resources and scheduling fields: %v", err),
 			}
 		}

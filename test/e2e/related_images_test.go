@@ -55,7 +55,7 @@ func TestOperandImageFromCSV(t *testing.T) {
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "related-image",
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
-			Version: v2_0.Version, Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Version: v2_0.Version, Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}, OIDC: fulcioOIDCSpec(),
 			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},
 	}

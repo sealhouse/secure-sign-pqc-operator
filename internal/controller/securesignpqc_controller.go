@@ -177,6 +177,18 @@ var components = []component{{
 	serving:     func(cr *pqcv1alpha1.SecureSignPQC) { cr.Status.TSA.URL = TSAURL(cr) },
 	externalURL: func(cr *pqcv1alpha1.SecureSignPQC) *string { return &cr.Status.TSA.ExternalURL },
 }, {
+	what: "Fulcio", ready: pqcv1alpha1.ConditionFulcioReady, capability: versions.CapabilityFulcio,
+	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Fulcio.Enabled },
+	conditions: []string{pqcv1alpha1.ConditionFulcioReady, pqcv1alpha1.ConditionFulcioIngressReady,
+		pqcv1alpha1.ConditionFulcioCARotation},
+	certificates: true,
+	reconcile: func(r *SecureSignPQCReconciler, ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, p *versions.Profile, ex *expiry) (rollout, []ingressTarget, error) {
+		ro, err := r.reconcileFulcio(ctx, cr, p, ex)
+		return ro, []ingressTarget{fulcioIngressTarget(cr)}, err
+	},
+	serving:     func(cr *pqcv1alpha1.SecureSignPQC) { cr.Status.Fulcio.URL = FulcioURL(cr) },
+	externalURL: func(cr *pqcv1alpha1.SecureSignPQC) *string { return &cr.Status.Fulcio.ExternalURL },
+}, {
 	what: "identity log", ready: pqcv1alpha1.ConditionRekorReady, capability: versions.CapabilityRekor,
 	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Rekor.IsEnabled() },
 	conditions: []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady,
@@ -454,7 +466,7 @@ func keyToInstance(_ context.Context, obj client.Object) []reconcile.Request {
 	}
 	role := labels[LabelKeyRole]
 	owned := role == RoleTSASigner || role == RoleRekorKey || role == RoleRekorLog ||
-		labels[LabelName] == "trusted-root" || labels[LabelName] == rekorAppName ||
+		labels[LabelName] == "trusted-root" || labels[LabelName] == rekorAppName || labels[LabelName] == fulcioAppName ||
 		slices.ContainsFunc(caComponents, func(c caComponent) bool { return c.ownsRole(role) })
 	if !owned {
 		return nil
