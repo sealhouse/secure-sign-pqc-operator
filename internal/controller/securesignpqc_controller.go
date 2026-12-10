@@ -151,23 +151,27 @@ func (r *SecureSignPQCReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 // component is one operand an instance runs.
 type component struct {
-	what        string // its name in condition messages
-	ready       string // its Ready condition
-	capability  versions.Capability
-	enabled     func(*pqcv1alpha1.SecureSignPQC) bool
-	conditions  []string // removed while it is disabled
-	reconcile   func(*SecureSignPQCReconciler, context.Context, *pqcv1alpha1.SecureSignPQC, *versions.Profile) (rollout, []ingressTarget, error)
-	serving     func(*pqcv1alpha1.SecureSignPQC) // records its URL once available; may be nil
-	externalURL func(*pqcv1alpha1.SecureSignPQC) *string
+	what       string // its name in condition messages
+	ready      string // its Ready condition
+	capability versions.Capability
+	enabled    func(*pqcv1alpha1.SecureSignPQC) bool
+	conditions []string // removed while it is disabled
+	// certificates is set for a component whose certificates the
+	// CertificatesExpiring condition watches; it adds them to the expiry.
+	certificates bool
+	reconcile    func(*SecureSignPQCReconciler, context.Context, *pqcv1alpha1.SecureSignPQC, *versions.Profile, *expiry) (rollout, []ingressTarget, error)
+	serving      func(*pqcv1alpha1.SecureSignPQC) // records its URL once available; may be nil
+	externalURL  func(*pqcv1alpha1.SecureSignPQC) *string
 }
 
 var components = []component{{
 	what: "timestamp authority", ready: pqcv1alpha1.ConditionTSAReady, capability: versions.CapabilityTSA,
 	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Fulcio.Enabled },
 	conditions: []string{pqcv1alpha1.ConditionTSAReady, pqcv1alpha1.ConditionTSAIngressReady,
-		pqcv1alpha1.ConditionTSACARotation, pqcv1alpha1.ConditionCertificatesExpiring},
-	reconcile: func(r *SecureSignPQCReconciler, ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, p *versions.Profile) (rollout, []ingressTarget, error) {
-		ro, err := r.reconcileTSA(ctx, cr, p)
+		pqcv1alpha1.ConditionTSACARotation},
+	certificates: true,
+	reconcile: func(r *SecureSignPQCReconciler, ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, p *versions.Profile, ex *expiry) (rollout, []ingressTarget, error) {
+		ro, err := r.reconcileTSA(ctx, cr, p, ex)
 		return ro, []ingressTarget{tsaIngressTarget(cr)}, err
 	},
 	serving:     func(cr *pqcv1alpha1.SecureSignPQC) { cr.Status.TSA.URL = TSAURL(cr) },
@@ -177,7 +181,9 @@ var components = []component{{
 	enabled: func(cr *pqcv1alpha1.SecureSignPQC) bool { return cr.Spec.Rekor.IsEnabled() },
 	conditions: []string{pqcv1alpha1.ConditionRekorReady, pqcv1alpha1.ConditionRekorIngressReady,
 		pqcv1alpha1.ConditionRekorShardRotation},
-	reconcile:   (*SecureSignPQCReconciler).reconcileRekor,
+	reconcile: func(r *SecureSignPQCReconciler, ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, p *versions.Profile, _ *expiry) (rollout, []ingressTarget, error) {
+		return r.reconcileRekor(ctx, cr, p)
+	},
 	externalURL: func(cr *pqcv1alpha1.SecureSignPQC) *string { return &cr.Status.Rekor.ExternalURL },
 }}
 
@@ -185,21 +191,37 @@ var components = []component{{
 // fails or is refused does not hold up the others' rollouts, rotations and
 // retirements. It reports whether all are available, and each one's error.
 func (r *SecureSignPQCReconciler) reconcileComponents(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile) (bool, []error) {
+	return r.reconcileAll(ctx, cr, profile, components)
+}
+
+func (r *SecureSignPQCReconciler) reconcileAll(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile, all []component) (bool, []error) {
 	ready := true
 	var errs []error
-	for _, c := range components {
-		ok, err := r.reconcileComponent(ctx, cr, profile, c)
+	ex := &expiry{soon: time.Now().Add(r.Settings.Load().ExpiryWarning)}
+	watched := false
+	for _, c := range all {
+		ok, err := r.reconcileComponent(ctx, cr, profile, c, ex)
 		ready = ready && ok
 		if err != nil {
 			errs = append(errs, err)
 		}
+		watched = watched || (c.certificates && c.enabled(cr) && profile.Has(c.capability))
 	}
+	switch {
+	case len(ex.checks) > 0:
+		r.checkExpiry(cr, ex.checks, ex.soon)
+	case !watched:
+		// No certificates are in use.
+		meta.RemoveStatusCondition(&cr.Status.Conditions, pqcv1alpha1.ConditionCertificatesExpiring)
+	}
+	// Otherwise a component failed before it read its certificates: the
+	// condition stays as it was.
 	return ready, errs
 }
 
 // reconcileComponent reports whether c is available. A disabled component,
 // or one the profile lacks, holds nothing back.
-func (r *SecureSignPQCReconciler) reconcileComponent(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile, c component) (bool, error) {
+func (r *SecureSignPQCReconciler) reconcileComponent(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile, c component, ex *expiry) (bool, error) {
 	if !c.enabled(cr) {
 		// Nothing runs for these conditions to describe.
 		for _, t := range c.conditions {
@@ -210,7 +232,7 @@ func (r *SecureSignPQCReconciler) reconcileComponent(ctx context.Context, cr *pq
 	if !profile.Has(c.capability) {
 		return true, nil
 	}
-	ro, ingresses, err := c.reconcile(r, ctx, cr, profile)
+	ro, ingresses, err := c.reconcile(r, ctx, cr, profile, ex)
 	if err != nil {
 		return false, err
 	}

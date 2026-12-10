@@ -506,6 +506,16 @@ func caExpiryChecks(c caComponent, st *caState) ([]expiryCheck, caFixes) {
 // rotation rolls out.
 const finishRollout = "finish that rollout"
 
+// expiry gathers the certificates in use across an instance's components
+// for the CertificatesExpiring condition. soon is the end of the warning
+// window.
+type expiry struct {
+	soon   time.Time
+	checks []expiryCheck
+}
+
+func (e *expiry) add(checks ...expiryCheck) { e.checks = append(e.checks, checks...) }
+
 // checkExpiry sets the CertificatesExpiring condition from the certificate
 // in checks that expires first, recording an event when it turns True.
 // soon is the end of the warning window.
