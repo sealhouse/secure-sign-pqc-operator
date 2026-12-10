@@ -392,7 +392,7 @@ func TSAURL(cr *pqcv1alpha1.SecureSignPQC) string {
 
 // reconcileTSA converges the TSA and reports its rollout: available once
 // every pod runs the requested version with the current signer.
-func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile) (rollout, error) {
+func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, profile *versions.Profile, ex *expiry) (rollout, error) {
 	image, err := profile.Image(versions.ImageTSA)
 	if err != nil {
 		return rollout{}, err
@@ -419,9 +419,8 @@ func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alp
 	if err := r.Apply(ctx, tsaService(cr), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
 		return rollout{}, err
 	}
+	ex.add(tsaExpiryChecks(st, current, older, ex.soon)...)
 	now := time.Now()
-	soon := now.Add(r.Settings.Load().ExpiryWarning)
-	r.checkExpiry(cr, tsaExpiryChecks(st, current, older, soon), soon)
 	hash := signerHash(current.secret.Data)
 	d, err := tsaDeployment(cr, image, current.secret.Name, current.secret.Data, fips)
 	if err != nil {
