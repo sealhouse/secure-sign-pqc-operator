@@ -36,6 +36,8 @@ const (
 )
 
 // SecureSignPQCSpec defines the desired state of SecureSignPQC.
+// Existing instances that enabled the TSA before Fulcio was deployed may add issuers later.
+// +kubebuilder:validation:XValidation:rule="!self.?fulcio.?enabled.orValue(false) || size(self.?oidc.?issuers.orValue([])) > 0 || (oldSelf.hasValue() && oldSelf.value().?fulcio.?enabled.orValue(false) && size(oldSelf.value().?oidc.?issuers.orValue([])) == 0)",message="spec.oidc.issuers must list at least one issuer while fulcio is enabled",optionalOldSelf=true
 type SecureSignPQCSpec struct {
 	// version is the product version this instance runs.
 	// +kubebuilder:validation:Enum="2.0"
@@ -44,7 +46,7 @@ type SecureSignPQCSpec struct {
 	// +required
 	Version string `json:"version"`
 
-	// fulcio enables certificate signing: Fulcio and the timestamp
+	// fulcio configures certificate signing: Fulcio and the timestamp
 	// authority that dates the signatures its short-lived certificates make.
 	// +kubebuilder:default={}
 	// +optional
@@ -245,13 +247,37 @@ type RekorStorage struct {
 	StorageClassName string `json:"storageClassName,omitempty"`
 }
 
-// FulcioSpec enables certificate signing.
+// FulcioSpec configures certificate signing: the Fulcio certificate
+// authority, which issues short-lived ML-DSA code-signing certificates to
+// holders of a token from an issuer in spec.oidc.
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.enabled) || !oldSelf.enabled || (has(self.enabled) && self.enabled)",message="fulcio cannot be disabled"
 type FulcioSpec struct {
 	// enabled deploys Fulcio and the timestamp authority. It cannot be
 	// turned off again.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
+
+	// replicas is the number of Fulcio pods.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// signing configures Fulcio's root and intermediate CAs. The
+	// intermediate signs the certificates Fulcio issues, so signerGeneration
+	// stays at its default and cannot be named in acceptWeakerAlgorithm.
+	// +kubebuilder:default={algorithm: "ML-DSA-65", signerGeneration: 1, intermediateGeneration: 1, rootGeneration: 1}
+	// +kubebuilder:validation:XValidation:rule="self.signerGeneration == 1",message="Fulcio signs with its intermediate CA; signerGeneration must stay at 1"
+	// +kubebuilder:validation:XValidation:rule="!has(self.acceptWeakerAlgorithm) || !has(self.acceptWeakerAlgorithm.signerGeneration)",message="acceptWeakerAlgorithm must name an intermediateGeneration or rootGeneration for Fulcio"
+	// +optional
+	Signing SigningSpec `json:"signing,omitzero"`
+
+	// ingress exposes Fulcio's HTTP API outside the cluster.
+	// +kubebuilder:default={}
+	// +optional
+	Ingress IngressSpec `json:"ingress,omitzero"`
+
+	PodOptions `json:",inline"`
 }
 
 // SigningSpec configures a component's CA and signing keys.
@@ -528,6 +554,25 @@ type TSAStatus struct {
 	Signers []KeyStatus `json:"signers,omitempty"`
 }
 
+// FulcioStatus reports the Fulcio certificate authority's endpoints and
+// CAs.
+type FulcioStatus struct {
+	// url is the in-cluster base URL of Fulcio's HTTP and gRPC API.
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// externalURL is its base URL through its Ingress, when
+	// spec.fulcio.ingress is enabled.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
+	// cas are the roots and intermediates, newest first, including retired
+	// ones that are still in the trusted root.
+	// +listType=atomic
+	// +optional
+	CAs []CAStatus `json:"cas,omitempty"`
+}
+
 // ShardStage is where a shard of the identity log is in its life.
 // +kubebuilder:validation:Enum=Pending;Active;Frozen
 type ShardStage string
@@ -620,6 +665,15 @@ const (
 	// ConditionTSACARotation is True while a TSA CA rotation rolls out,
 	// with reason RotationHeld when a further raise waits for it.
 	ConditionTSACARotation = "TSACARotation"
+	// ConditionFulcioReady is True when Fulcio is available; it is absent
+	// unless spec.fulcio is enabled.
+	ConditionFulcioReady = "FulcioReady"
+	// ConditionFulcioIngressReady is True when the Fulcio Ingress is
+	// applied; it is absent unless spec.fulcio.ingress is enabled.
+	ConditionFulcioIngressReady = "FulcioIngressReady"
+	// ConditionFulcioCARotation is True while a Fulcio CA rotation rolls
+	// out, with reason RotationHeld when a further raise waits for it.
+	ConditionFulcioCARotation = "FulcioCARotation"
 	// ConditionRekorReady is True when the identity log accepts entries; it
 	// is absent while spec.rekor is disabled.
 	ConditionRekorReady = "RekorReady"
@@ -657,6 +711,10 @@ type SecureSignPQCStatus struct {
 	// tsa reports the timestamp authority's endpoints and keys.
 	// +optional
 	TSA TSAStatus `json:"tsa,omitzero"`
+
+	// fulcio reports the Fulcio certificate authority's endpoints and CAs.
+	// +optional
+	Fulcio FulcioStatus `json:"fulcio,omitzero"`
 
 	// rekor reports the identity log's endpoints and shards.
 	// +optional

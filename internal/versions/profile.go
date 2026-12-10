@@ -17,6 +17,8 @@ type Capability string
 const (
 	// CapabilityTSA is the RFC 3161 timestamp authority.
 	CapabilityTSA Capability = "tsa"
+	// CapabilityFulcio is the Fulcio code-signing certificate authority.
+	CapabilityFulcio Capability = "fulcio"
 	// CapabilityRekor is the Rekor identity log.
 	CapabilityRekor Capability = "rekor"
 )
@@ -24,6 +26,8 @@ const (
 // Image keys in images.env.
 const (
 	ImageTSA = "TSA_IMAGE"
+	// ImageFulcio is the Fulcio certificate authority.
+	ImageFulcio = "FULCIO_IMAGE"
 	// ImageRekor is rekor-tiles, the identity log server.
 	ImageRekor = "REKOR_V3_IMAGE"
 	// ImageNginx serves a log's checkpoint and tiles from its volume.

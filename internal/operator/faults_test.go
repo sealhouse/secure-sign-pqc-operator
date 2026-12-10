@@ -191,7 +191,7 @@ func TestBlockedClearsDegraded(t *testing.T) {
 	f := &faults{}
 	startOperator(t, createNamespace(t, "op"), func(o *Options) { o.Manager.NewClient = f.newClient })
 	ns := createNamespace(t, "blocked")
-	f.set(apierrors.NewInternalError(fmt.Errorf("injected")))
+	f.setFor(controller.TSAName("demo"), apierrors.NewInternalError(fmt.Errorf("injected")))
 	cr := newInstance(ns)
 	cr.Spec.TSA.Signing.Algorithm = pqcv1alpha1.MLDSA87
 	if err := k8s.Create(ctx, cr); err != nil {
@@ -230,6 +230,7 @@ func TestComponentsConvergeIndependently(t *testing.T) {
 		t.Helper()
 		cr := newLogInstance(ns)
 		cr.Spec.Fulcio.Enabled = true
+		cr.Spec.OIDC.Issuers = []pqcv1alpha1.OIDCIssuer{testIssuer}
 		if err := k8s.Create(ctx, cr); err != nil {
 			t.Fatal(err)
 		}

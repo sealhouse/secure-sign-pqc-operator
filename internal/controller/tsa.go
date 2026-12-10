@@ -430,7 +430,7 @@ func (r *SecureSignPQCReconciler) reconcileTSA(ctx context.Context, cr *pqcv1alp
 		if apierrors.IsInvalid(err) {
 			// The pod options are the only part of the template a user sets.
 			return rollout{}, &blockedError{
-				reason: "InvalidPodOptions",
+				reason: reasonInvalidPodOptions,
 				msg:    fmt.Sprintf("the TSA Deployment was refused; check spec.tsa's resources and scheduling fields: %v", err),
 			}
 		}

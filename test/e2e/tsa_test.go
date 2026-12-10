@@ -118,6 +118,7 @@ func TestTimestamp(t *testing.T) {
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
 			Version: "2.0",
 			Fulcio:  pqcv1alpha1.FulcioSpec{Enabled: true},
+			OIDC:    fulcioOIDCSpec(),
 			TSA: pqcv1alpha1.TSASpec{
 				Signing: pqcv1alpha1.SigningSpec{Algorithm: algorithm},
 				// MicroShift has no cluster ingress domain to default the host from.
@@ -207,7 +208,7 @@ func TestCARotation(t *testing.T) {
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "e2e-rotate",
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
-			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}, OIDC: fulcioOIDCSpec(),
 			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},
 	}

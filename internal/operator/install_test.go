@@ -31,13 +31,18 @@ import (
 	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
 )
 
-// newInstance is an instance with the TSA and without the identity log,
-// which rekor_test.go covers.
+// testIssuer is an OIDC issuer for Fulcio's configuration. envtest runs no
+// pods, so Fulcio never fetches it.
+var testIssuer = pqcv1alpha1.OIDCIssuer{IssuerURL: "https://your-oidc-issuer-url", ClientID: "trusted-artifact-signer", Type: "email"}
+
+// newInstance is an instance with the TSA and Fulcio and without the
+// identity log, which rekor_test.go covers.
 func newInstance(ns string) *pqcv1alpha1.SecureSignPQC {
 	return &pqcv1alpha1.SecureSignPQC{
 		Namespace: ns, Name: "demo",
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
 			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			OIDC:  pqcv1alpha1.OIDCSpec{Issuers: []pqcv1alpha1.OIDCIssuer{testIssuer}},
 			Rekor: pqcv1alpha1.RekorSpec{Enabled: new(false)},
 		},
 	}
@@ -116,8 +121,9 @@ func TestCRDDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-// spec.fulcio is off by default, deploying no TSA and leaving no TSA
-// conditions; turned on, the TSA comes up, and it cannot be turned off.
+// spec.fulcio is off by default, deploying no TSA or Fulcio and leaving no
+// conditions for them; turned on, which needs an issuer, both come up, and
+// it cannot be turned off.
 func TestFulcioSwitch(t *testing.T) {
 	freshEnv(t)
 	ctx := context.Background()
@@ -126,6 +132,7 @@ func TestFulcioSwitch(t *testing.T) {
 	ns := createNamespace(t, "fulcio")
 	cr := newInstance(ns)
 	cr.Spec.Fulcio = pqcv1alpha1.FulcioSpec{}
+	cr.Spec.OIDC = pqcv1alpha1.OIDCSpec{}
 	if err := k8s.Create(ctx, cr); err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +147,11 @@ func TestFulcioSwitch(t *testing.T) {
 			t.Errorf("condition %s set with spec.fulcio off", c.Type)
 		}
 	}
-	err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSAName("demo")}, &appsv1.Deployment{})
-	if !apierrors.IsNotFound(err) {
-		t.Errorf("TSA Deployment with spec.fulcio off: got %v, want NotFound", err)
+	for _, name := range []string{controller.TSAName("demo"), controller.FulcioName("demo")} {
+		err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &appsv1.Deployment{})
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("Deployment %s with spec.fulcio off: got %v, want NotFound", name, err)
+		}
 	}
 	var secrets corev1.SecretList
 	if err := k8s.List(ctx, &secrets, client.InNamespace(ns), client.HasLabels{controller.LabelKeyRole}); err != nil {
@@ -154,6 +163,12 @@ func TestFulcioSwitch(t *testing.T) {
 
 	cr = getCR(t, ns)
 	cr.Spec.Fulcio.Enabled = true
+	if err := k8s.Update(ctx, cr); !apierrors.IsInvalid(err) {
+		t.Errorf("enable spec.fulcio without an issuer: got %v, want Invalid", err)
+	}
+	cr = getCR(t, ns)
+	cr.Spec.Fulcio.Enabled = true
+	cr.Spec.OIDC.Issuers = []pqcv1alpha1.OIDCIssuer{testIssuer}
 	if err := k8s.Update(ctx, cr); err != nil {
 		t.Fatal(err)
 	}
@@ -161,9 +176,12 @@ func TestFulcioSwitch(t *testing.T) {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSAName("demo")}, &appsv1.Deployment{})
 	})
 	markAvailable(t, ns)
-	eventually(t, 30*time.Second, "Ready with the TSA", func() error {
+	eventually(t, 30*time.Second, "Ready with the TSA and Fulcio", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionTSAReady, metav1.ConditionTrue, "Available"); err != nil {
+			return err
+		}
+		if err := conditionIs(cr, pqcv1alpha1.ConditionFulcioReady, metav1.ConditionTrue, "Available"); err != nil {
 			return err
 		}
 		return conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady")
@@ -329,6 +347,68 @@ func markAvailable(t *testing.T, ns string) {
 		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: n, UpdatedReplicas: n, ReadyReplicas: n, AvailableReplicas: n}
 		return k8s.Status().Update(ctx, &d)
 	})
+	markFulcioAvailable(t, ns)
+}
+
+// markFulcioAvailable plays the Deployment controller for the Fulcio
+// template that mounts the newest Fulcio intermediate, if the instance
+// runs Fulcio.
+func markFulcioAvailable(t *testing.T, ns string) {
+	t.Helper()
+	ctx := context.Background()
+	spec := getCR(t, ns).Spec
+	if !spec.Fulcio.Enabled || len(spec.OIDC.Issuers) == 0 {
+		return
+	}
+	eventually(t, 30*time.Second, "Fulcio Deployment marked available", func() error {
+		newest, err := newestFulcioIntermediate(ctx, ns)
+		if err != nil {
+			return err
+		}
+		var d appsv1.Deployment
+		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.FulcioName("demo")}, &d); err != nil {
+			return err
+		}
+		mounted := ""
+		for _, v := range d.Spec.Template.Spec.Volumes {
+			if v.Name == "ca" && v.Secret != nil {
+				mounted = v.Secret.SecretName
+			}
+		}
+		if mounted != newest {
+			return fmt.Errorf("Fulcio template mounts %q, newest intermediate is %q", mounted, newest)
+		}
+		n := ptr.Deref(d.Spec.Replicas, 1)
+		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: n, UpdatedReplicas: n, ReadyReplicas: n, AvailableReplicas: n}
+		return k8s.Status().Update(ctx, &d)
+	})
+}
+
+// newestFulcioIntermediate names the Fulcio intermediate Secret with the
+// highest root, then intermediate, generation.
+func newestFulcioIntermediate(ctx context.Context, ns string) (string, error) {
+	var all corev1.SecretList
+	if err := k8s.List(ctx, &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelKeyRole: controller.RoleFulcioIntermediate}); err != nil {
+		return "", err
+	}
+	newest, top := "", [2]int64{}
+	for _, s := range all.Items {
+		var key [2]int64
+		for i, l := range []string{controller.LabelRootGeneration, controller.LabelIntermediateGeneration} {
+			g, err := strconv.ParseInt(s.Labels[l], 10, 32)
+			if err != nil {
+				return "", fmt.Errorf("intermediate %s: %w", s.Name, err)
+			}
+			key[i] = g
+		}
+		if slices.Compare(key[:], top[:]) > 0 {
+			newest, top = s.Name, key
+		}
+	}
+	if newest == "" {
+		return "", errors.New("no Fulcio intermediate Secret yet")
+	}
+	return newest, nil
 }
 
 // newestSigner names the signer Secret with the highest key generation,
@@ -395,10 +475,11 @@ func decodeSigner(t *testing.T, ns string, root, intermediate, generation int32)
 	return chain
 }
 
+// keySecrets names the instance's TSA key Secrets.
 func keySecrets(t *testing.T, ns string) []string {
 	t.Helper()
 	var all corev1.SecretList
-	if err := k8s.List(context.Background(), &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelInstance: "demo"}); err != nil {
+	if err := k8s.List(context.Background(), &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelInstance: "demo", controller.LabelName: "tsa"}); err != nil {
 		t.Fatal(err)
 	}
 	names := make([]string, 0, len(all.Items))

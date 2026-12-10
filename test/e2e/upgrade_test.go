@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -102,7 +103,7 @@ func installUpgrade(ctx context.Context) error {
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: u.instance.Namespace, Name: u.instance.Name,
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
-			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
+			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}, OIDC: fulcioOIDCSpec(),
 			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},
 		},
 	}
@@ -181,7 +182,10 @@ func createNonDefault(ctx context.Context, t *nonDefaultUpgrade) (*pqcv1alpha1.S
 		"spec": map[string]any{
 			"version": "2.0",
 			"fulcio":  map[string]any{"enabled": true},
-			"rekor":   map[string]any{"storage": map[string]any{"size": logStorageSize}},
+			"oidc": map[string]any{"issuers": []any{
+				map[string]any{"inCluster": true, "clientID": fulcioAudience, "type": "kubernetes"},
+			}},
+			"rekor": map[string]any{"storage": map[string]any{"size": logStorageSize}},
 			"tsa": map[string]any{"signing": map[string]any{
 				"algorithm":        string(nonDefaultAlgorithm),
 				"signerGeneration": int64(nonDefaultGeneration),
@@ -205,11 +209,19 @@ func createNonDefault(ctx context.Context, t *nonDefaultUpgrade) (*pqcv1alpha1.S
 	return cr, err
 }
 
-// enableFulcio turns spec.fulcio on for an instance the previous head made.
-// A head without the field pruned it and ran the TSA regardless; the new
-// operator runs it only once spec.fulcio is on, on the keys already there.
+// enableFulcio turns spec.fulcio on, with the cluster's issuer, for an
+// instance the previous head made. A head without the field pruned it and
+// ran the TSA regardless. A head without spec.oidc pruned the issuers.
+// The new operator uses the existing TSA keys and deploys Fulcio once
+// certificate signing and an issuer are both configured.
 func enableFulcio(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) error {
-	patch := client.RawPatch(types.MergePatchType, []byte(`{"spec":{"fulcio":{"enabled":true}}}`))
+	raw, err := json.Marshal(map[string]any{"spec": map[string]any{
+		"fulcio": map[string]bool{"enabled": true}, "oidc": fulcioOIDCSpec(),
+	}})
+	if err != nil {
+		return err
+	}
+	patch := client.RawPatch(types.MergePatchType, raw)
 	if err := k8s.Patch(ctx, cr, patch); err != nil {
 		return fmt.Errorf("enabling spec.fulcio on %s: %w", cr.Name, err)
 	}
@@ -463,7 +475,8 @@ func waitLogReady(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC) error {
 	})
 }
 
-// keySecrets maps the instance's key Secrets to their UIDs.
+// keySecrets maps the instance's TSA and identity log key Secrets to their
+// UIDs.
 func keySecrets(ctx context.Context, instance client.ObjectKey) (map[string]types.UID, error) {
 	var all corev1.SecretList
 	if err := k8s.List(ctx, &all, client.InNamespace(instance.Namespace),
@@ -473,6 +486,11 @@ func keySecrets(ctx context.Context, instance client.ObjectKey) (map[string]type
 	}
 	keys := map[string]types.UID{}
 	for _, s := range all.Items {
+		// Fulcio's keys, which a head without Fulcio has none of, are
+		// checked by TestFulcioSigningCertificate.
+		if s.Labels[controller.LabelName] == "fulcio" {
+			continue
+		}
 		keys[s.Name] = s.UID
 	}
 	return keys, nil
