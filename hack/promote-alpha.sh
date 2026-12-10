@@ -28,11 +28,13 @@ esac
 crane_args=()
 case "${registry}" in localhost:*) crane_args=(--insecure) ;; esac
 # The alpha must still be what the candidate was built to follow, or the candidate would drop a newer head
-# from the upgrade graph.
-if [ -n "${previous}" ]; then
-  now="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}")"
+# from the upgrade graph. A promote run again finds the alpha already at the candidate, and only records it.
+now="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}" 2>/dev/null || true)"
+if [ "${now}" = "${catalog_image##*@}" ]; then
+  echo "pqc-catalog:${channel} is already ${csv}"
+elif [ -n "${previous}" ]; then
   [ "${now}" = "${previous}" ] ||
-    { echo "pqc-catalog:${channel} moved to ${now} since ${csv} was built to follow ${previous}; publish again" >&2; exit 1; }
+    { echo "pqc-catalog:${channel} moved to ${now:-nothing} since ${csv} was built to follow ${previous}; publish again" >&2; exit 1; }
 elif [ -f "${catalog_repo}/${channel}/head.env" ]; then
   echo "${csv} was built as the first alpha, but ${catalog_repo} now records $(sed -n 's/^CSV=//p' "${catalog_repo}/${channel}/head.env"); publish again" >&2
   exit 1
@@ -43,7 +45,7 @@ if [ ! -f "${fbc}" ]; then
   crane export "${crane_args[@]}" "${catalog_image}" - | tar -xOf - "configs/${package}/catalog.json" >"${fbc}"
   [ -s "${fbc}" ] || { echo "${catalog_image} has no configs/${package}/catalog.json" >&2; exit 1; }
 fi
-crane tag "${crane_args[@]}" "${catalog_image}" "${channel}"
+[ "${now}" = "${catalog_image##*@}" ] || crane tag "${crane_args[@]}" "${catalog_image}" "${channel}"
 published="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}")"
 [ "${catalog_image##*@}" = "${published}" ] ||
   { echo "pqc-catalog:${channel} is ${published}, not ${catalog_image##*@}" >&2; exit 1; }
@@ -53,5 +55,5 @@ cp "${fbc}" "${catalog_repo}/${channel}/catalog.json"
 grep -E '^(OPERATOR_IMAGE|BUNDLE_IMAGE|CATALOG_IMAGE|CSV|PREVIOUS_CSV|BASE_CSV|OPERATOR_COMMIT)=' "${env_file}" \
   >"${catalog_repo}/${channel}/head.env"
 git -C "${catalog_repo}" add "${channel}"
-git -C "${catalog_repo}" commit -q -m "${channel}: ${csv}"
+git -C "${catalog_repo}" diff --cached --quiet || git -C "${catalog_repo}" commit -q -m "${channel}: ${csv}"
 echo "pqc-catalog:${channel} is ${csv} (${catalog_image}); recorded in ${catalog_repo} $(git -C "${catalog_repo}" rev-parse --short HEAD)"
