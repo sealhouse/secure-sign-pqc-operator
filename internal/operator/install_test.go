@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,23 +29,6 @@ import (
 	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
 	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
-
-// testIssuer is an OIDC issuer for Fulcio's configuration. envtest runs no
-// pods, so Fulcio never fetches it.
-var testIssuer = pqcv1alpha1.OIDCIssuer{IssuerURL: "https://your-oidc-issuer-url", ClientID: "trusted-artifact-signer", Type: "email"}
-
-// newInstance is an instance with the TSA and Fulcio and without the
-// identity log, which rekor_test.go covers.
-func newInstance(ns string) *pqcv1alpha1.SecureSignPQC {
-	return &pqcv1alpha1.SecureSignPQC{
-		Namespace: ns, Name: "demo",
-		Spec: pqcv1alpha1.SecureSignPQCSpec{
-			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true},
-			OIDC:  pqcv1alpha1.OIDCSpec{Issuers: []pqcv1alpha1.OIDCIssuer{testIssuer}},
-			Rekor: pqcv1alpha1.RekorSpec{Enabled: new(false)},
-		},
-	}
-}
 
 func TestCRDDefaultsAndValidation(t *testing.T) {
 	freshEnv(t)
@@ -300,130 +282,9 @@ func TestStaleAcceptanceRefused(t *testing.T) {
 	}
 }
 
-func getCR(t *testing.T, ns string) *pqcv1alpha1.SecureSignPQC {
-	t.Helper()
-	var cr pqcv1alpha1.SecureSignPQC
-	if err := k8s.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "demo"}, &cr); err != nil {
-		t.Fatal(err)
-	}
-	return &cr
-}
-
-func conditionIs(cr *pqcv1alpha1.SecureSignPQC, condType string, status metav1.ConditionStatus, reason string) error {
-	c := meta.FindStatusCondition(cr.Status.Conditions, condType)
-	if c == nil {
-		return fmt.Errorf("no %s condition", condType)
-	}
-	if c.Status != status || (reason != "" && c.Reason != reason) {
-		return fmt.Errorf("%s is %s/%s (%s), want %s/%s", condType, c.Status, c.Reason, c.Message, status, reason)
-	}
-	return nil
-}
-
-// newestFulcioIntermediate names the Fulcio intermediate Secret with the
-// highest root, then intermediate, generation.
-func newestFulcioIntermediate(ctx context.Context, ns string) (string, error) {
-	var all corev1.SecretList
-	if err := k8s.List(ctx, &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelKeyRole: controller.RoleFulcioIntermediate}); err != nil {
-		return "", err
-	}
-	newest, top := "", [2]int64{}
-	for _, s := range all.Items {
-		var key [2]int64
-		for i, l := range []string{controller.LabelRootGeneration, controller.LabelIntermediateGeneration} {
-			g, err := strconv.ParseInt(s.Labels[l], 10, 32)
-			if err != nil {
-				return "", fmt.Errorf("intermediate %s: %w", s.Name, err)
-			}
-			key[i] = g
-		}
-		if slices.Compare(key[:], top[:]) > 0 {
-			newest, top = s.Name, key
-		}
-	}
-	if newest == "" {
-		return "", errors.New("no Fulcio intermediate Secret yet")
-	}
-	return newest, nil
-}
-
-// newestSigner names the signer Secret with the highest key generation,
-// under the newest CA when a rotation issued one generation twice.
-func newestSigner(ctx context.Context, ns string) (string, error) {
-	var all corev1.SecretList
-	if err := k8s.List(ctx, &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelKeyRole: controller.RoleTSASigner}); err != nil {
-		return "", err
-	}
-	newest, top := "", [3]int64{}
-	for _, s := range all.Items {
-		var key [3]int64
-		for i, l := range []string{controller.LabelKeyGeneration, controller.LabelRootGeneration, controller.LabelIntermediateGeneration} {
-			v, ok := s.Labels[l]
-			if !ok && i > 0 {
-				v = "1"
-			}
-			g, err := strconv.ParseInt(v, 10, 32)
-			if err != nil {
-				return "", fmt.Errorf("signer %s: %w", s.Name, err)
-			}
-			key[i] = g
-		}
-		if slices.Compare(key[:], top[:]) > 0 {
-			newest, top = s.Name, key
-		}
-	}
-	if newest == "" {
-		return "", errors.New("no signer Secret yet")
-	}
-	return newest, nil
-}
-
-func signerSecret(t *testing.T, ns string, root, intermediate, generation int32) *corev1.Secret {
-	t.Helper()
-	return getSecret(t, ns, controller.TSASignerSecretName("demo", root, intermediate, generation))
-}
-
 func caSecret(t *testing.T, ns string, root, intermediate int32) *corev1.Secret {
 	t.Helper()
 	return getSecret(t, ns, controller.TSAIntermediateSecretName("demo", root, intermediate))
-}
-
-func getSecret(t *testing.T, ns, name string) *corev1.Secret {
-	t.Helper()
-	var s corev1.Secret
-	if err := k8s.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &s); err != nil {
-		t.Fatal(err)
-	}
-	return &s
-}
-
-// decodeSigner checks a signer Secret against its intermediate's Secret.
-func decodeSigner(t *testing.T, ns string, root, intermediate, generation int32) *pki.TSAChain {
-	t.Helper()
-	ca, err := pki.DecodeCA(caSecret(t, ns, root, intermediate).Data)
-	if err != nil {
-		t.Fatalf("CA secret: %v", err)
-	}
-	chain, err := pki.DecodeTSAChain(signerSecret(t, ns, root, intermediate, generation).Data, ca)
-	if err != nil {
-		t.Fatalf("signer secret %d-%d-%d: %v", root, intermediate, generation, err)
-	}
-	return chain
-}
-
-// keySecrets names the instance's TSA key Secrets.
-func keySecrets(t *testing.T, ns string) []string {
-	t.Helper()
-	var all corev1.SecretList
-	if err := k8s.List(context.Background(), &all, client.InNamespace(ns), client.MatchingLabels{controller.LabelInstance: "demo", controller.LabelName: "tsa"}); err != nil {
-		t.Fatal(err)
-	}
-	names := make([]string, 0, len(all.Items))
-	for _, s := range all.Items {
-		names = append(names, s.Name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // publishedIntermediates returns the serial numbers of the intermediates in
@@ -456,8 +317,6 @@ func publishedIntermediates(ctx context.Context, ns string) ([]string, error) {
 	}
 	return out, nil
 }
-
-func serial(c *x509.Certificate) string { return c.SerialNumber.Text(16) }
 
 func TestTSAInstall(t *testing.T) {
 	freshEnv(t)
@@ -685,37 +544,10 @@ func TestInvalidSignerDegrades(t *testing.T) {
 	}
 }
 
-func setSpec(t *testing.T, ns string, edit func(*pqcv1alpha1.SecureSignPQCSpec)) {
-	t.Helper()
-	eventually(t, 10*time.Second, "spec update", func() error {
-		cr := getCR(t, ns)
-		edit(&cr.Spec)
-		return k8s.Update(context.Background(), cr)
-	})
-}
-
 func caStages(cr *pqcv1alpha1.SecureSignPQC) string {
 	parts := make([]string, 0, len(cr.Status.TSA.CAs))
 	for _, k := range cr.Status.TSA.CAs {
 		parts = append(parts, k.String())
-	}
-	return strings.Join(parts, ",")
-}
-
-// activeIntermediate is the newest Active intermediate in status, or nil.
-func activeIntermediate(cr *pqcv1alpha1.SecureSignPQC) *pqcv1alpha1.CAStatus {
-	for i, k := range cr.Status.TSA.CAs {
-		if k.Kind == pqcv1alpha1.CAIntermediate && k.Stage == pqcv1alpha1.KeyActive {
-			return &cr.Status.TSA.CAs[i]
-		}
-	}
-	return nil
-}
-
-func signerStatus(cr *pqcv1alpha1.SecureSignPQC) string {
-	parts := make([]string, 0, len(cr.Status.TSA.Signers))
-	for _, k := range cr.Status.TSA.Signers {
-		parts = append(parts, fmt.Sprintf("%d:%s:%s", k.Generation, k.Algorithm, k.Stage))
 	}
 	return strings.Join(parts, ",")
 }
