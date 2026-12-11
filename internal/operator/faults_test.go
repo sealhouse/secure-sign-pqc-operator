@@ -26,10 +26,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/controller"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/controller"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
 // faults injects API errors into the manager's client.

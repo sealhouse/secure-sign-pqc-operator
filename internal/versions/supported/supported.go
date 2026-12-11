@@ -3,8 +3,8 @@
 package supported
 
 import (
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/v2_0"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/v2_0"
 )
 
 // Load returns every supported profile, oldest first.

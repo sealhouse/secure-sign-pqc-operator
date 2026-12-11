@@ -22,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/controller"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/operator"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/controller"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/operator"
 )
 
 const (
@@ -372,8 +372,8 @@ func catalogFor(ctx context.Context, image string) error {
 		cs.Spec = operatorsv1alpha1.CatalogSourceSpec{
 			SourceType:  operatorsv1alpha1.SourceTypeGrpc,
 			Image:       image,
-			DisplayName: "sealhouse alpha",
-			Publisher:   "sealhouse",
+			DisplayName: "securesign-pqc alpha",
+			Publisher:   "securesign-pqc",
 		}
 	}); err != nil {
 		return err

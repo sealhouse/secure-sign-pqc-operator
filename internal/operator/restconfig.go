@@ -8,7 +8,7 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
 )
 
 // RestConfig returns cfg with the tuned client settings applied. Each

@@ -3,8 +3,8 @@
 package v2_0
 
 import (
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
-	imagesfs "github.com/sealhouse/secure-sign-pqc-operator/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
+	imagesfs "github.com/securesign-pqc/secure-sign-pqc-operator/versions"
 )
 
 // Version is the spec.version value of this profile.

@@ -38,10 +38,10 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	manifests "github.com/sealhouse/secure-sign-pqc-operator/config"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	manifests "github.com/securesign-pqc/secure-sign-pqc-operator/config"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
 var (

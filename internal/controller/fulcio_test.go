@@ -13,8 +13,8 @@ import (
 	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	"k8s.io/utils/ptr"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/pki"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/pki"
 )
 
 func testFulcioInstance() *pqcv1alpha1.SecureSignPQC {

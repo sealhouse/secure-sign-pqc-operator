@@ -8,9 +8,9 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/config"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/config"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
 // The CRD's spec.version enum and transition rule spell out the version list

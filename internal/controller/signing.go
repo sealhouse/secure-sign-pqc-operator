@@ -1,7 +1,7 @@
 package controller
 
 import (
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
 )
 
 // tsaSigning is the field path of the TSA's SigningSpec, for messages.

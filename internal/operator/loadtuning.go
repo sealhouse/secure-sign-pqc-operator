@@ -11,7 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
 )
 
 // startupPollMax caps LoadTuning's wait between reads.

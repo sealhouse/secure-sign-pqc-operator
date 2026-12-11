@@ -14,11 +14,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/config"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/config"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
-const testImage = "localhost:5001/sealhouse/secure-sign-pqc-operator@sha256:d470fc01f1a13b993c25f36ef8ecd3f6b65150c2e79a9a1920f0bde27590ceda"
+const testImage = "localhost:5001/securesign-pqc/secure-sign-pqc-operator@sha256:d470fc01f1a13b993c25f36ef8ecd3f6b65150c2e79a9a1920f0bde27590ceda"
 
 // kustomize builds config/default from disk; the rest comes from config.Files.
 var configDir = filepath.Join("..", "..", "config")
@@ -232,7 +232,7 @@ func TestGenerateRejects(t *testing.T) {
 	manifests := kustomizeBuild(t)
 	cases := map[string]func(*Options){
 		"image by tag": func(o *Options) {
-			o.OperatorImage = "localhost:5001/sealhouse/secure-sign-pqc-operator:latest"
+			o.OperatorImage = "localhost:5001/securesign-pqc/secure-sign-pqc-operator:latest"
 		},
 		"build metadata": func(o *Options) { o.Version = "0.1.0-alpha.7+abc" },
 		"no channel":     func(o *Options) { o.Channels = nil },

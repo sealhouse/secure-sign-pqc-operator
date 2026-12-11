@@ -7,8 +7,8 @@ metadata:
     capabilities: Seamless Upgrades
     categories: Security
     description: Runs a post-quantum (ML-DSA) Sigstore signing stack.
-    repository: https://github.com/sealhouse/secure-sign-pqc-operator
-    support: sealhouse
+    repository: https://github.com/securesign-pqc/secure-sign-pqc-operator
+    support: securesign-pqc
     operatorframework.io/suggested-namespace: rhtas-pqc-operator
 spec:
   displayName: Red Hat Trusted Artifact Signer PQC
@@ -20,13 +20,13 @@ spec:
     This build is from the alpha channel: every merge to the operator's main
     branch publishes a new bundle, and each bundle replaces the previous one.
   provider:
-    name: sealhouse
-    url: https://github.com/sealhouse
+    name: securesign-pqc
+    url: https://github.com/securesign-pqc
   maintainers:
-    - name: sealhouse
+    - name: securesign-pqc
   links:
     - name: Source
-      url: https://github.com/sealhouse/secure-sign-pqc-operator
+      url: https://github.com/securesign-pqc/secure-sign-pqc-operator
   keywords:
     - sigstore
     - signing

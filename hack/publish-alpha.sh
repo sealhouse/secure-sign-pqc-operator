@@ -33,7 +33,7 @@ dist="${repo}/dist"
 
 crane_args=()
 case "${registry}" in localhost:*) crane_args=(--insecure) ;; esac
-digest_ref() { echo "${registry}/sealhouse/$1@$(crane digest "${crane_args[@]}" "${registry}/sealhouse/$1:$2")"; }
+digest_ref() { echo "${registry}/${gh_org}/$1@$(crane digest "${crane_args[@]}" "${registry}/${gh_org}/$1:$2")"; }
 
 # The recorded alpha head, in merge mode, which this bundle replaces unless
 # the upgrade boundary lies between them.
@@ -56,7 +56,7 @@ if [ -n "${catalog_repo}" ]; then
       { echo "${commit} is already the alpha head (${prev_csv})" >&2; exit 1; }
     # An unrecorded head would drop out of the upgrade graph.
     recorded="$(sed -n 's/^CATALOG_IMAGE=//p' "${head_env}")"
-    current="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}")"
+    current="$(crane digest "${crane_args[@]}" "${registry}/${gh_org}/pqc-catalog:${channel}")"
     [ "${recorded##*@}" = "${current}" ] ||
       { echo "pqc-catalog:${channel} is ${current}, but ${head_env} records ${recorded}" >&2; exit 1; }
     prev_catalog="${current}"
@@ -83,7 +83,7 @@ fi
 
 # 1. Operator image.
 built="$("${ci}/hack/build-image.sh" "${repo}" "${tag}" | tail -1)"
-operator_image="${registry}/sealhouse/${built}"
+operator_image="${registry}/${gh_org}/${built}"
 echo "operator ${operator_image}" >&2
 
 # 2. Bundle.
@@ -92,8 +92,8 @@ go -C "${repo}/tools/bundle" build -o "${dist}/bin/bundle" .
 csv="$("${kustomize}" build "${repo}/config/default" \
   | (cd "${repo}" && "${dist}/bin/bundle" -package "${package}" -channels "${channel}" \
       -version "${version}" -replaces "${prev_csv}" -image "${operator_image}" -out "${dist}/bundle"))"
-docker build -q -f "${dist}/bundle/bundle.Dockerfile" -t "${registry}/sealhouse/${package}-bundle:v${version}" "${dist}/bundle" >/dev/null
-docker push -q "${registry}/sealhouse/${package}-bundle:v${version}" >/dev/null
+docker build -q -f "${dist}/bundle/bundle.Dockerfile" -t "${registry}/${gh_org}/${package}-bundle:v${version}" "${dist}/bundle" >/dev/null
+docker push -q "${registry}/${gh_org}/${package}-bundle:v${version}" >/dev/null
 bundle_image="$(digest_ref "${package}-bundle" "v${version}")"
 "${ci}/hack/sign-image.sh" "${bundle_image}"
 echo "bundle ${bundle_image} (${csv}${prev_csv:+, replaces ${prev_csv}})" >&2
@@ -121,8 +121,8 @@ docker run --rm -v "${dist}/catalog/configs:/configs:ro" "${opm}" validate /conf
 catalog_tag="$(if [ -n "${catalog_repo}" ]; then echo "candidate-${tag}"; else echo "pr-${tag}"; fi)"
 cp "${repo}/.sealhouse/catalog.Containerfile" "${dist}/catalog/Containerfile"
 docker build -q --build-arg OPM="${opm}" -f "${dist}/catalog/Containerfile" \
-  -t "${registry}/sealhouse/pqc-catalog:${catalog_tag}" "${dist}/catalog" >/dev/null
-docker push -q "${registry}/sealhouse/pqc-catalog:${catalog_tag}" >/dev/null
+  -t "${registry}/${gh_org}/pqc-catalog:${catalog_tag}" "${dist}/catalog" >/dev/null
+docker push -q "${registry}/${gh_org}/pqc-catalog:${catalog_tag}" >/dev/null
 catalog_image="$(digest_ref pqc-catalog "${catalog_tag}")"
 "${ci}/hack/sign-image.sh" "${catalog_image}"
 echo "catalog ${catalog_image}" >&2

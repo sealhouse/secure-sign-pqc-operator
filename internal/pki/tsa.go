@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
 )
 
 // Secret data keys for a TSA signer, one per key generation.

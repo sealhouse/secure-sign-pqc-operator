@@ -28,9 +28,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/controller"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/controller"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
 )
 
 // The tuning ConfigMap and the leader election Lease live in the operator's

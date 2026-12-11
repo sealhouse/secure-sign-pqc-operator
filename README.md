@@ -299,7 +299,7 @@ metadata:
   namespace: olm
 spec:
   sourceType: grpc
-  image: ghcr.io/sealhouse/pqc-catalog:alpha
+  image: ghcr.io/securesign-pqc/pqc-catalog:alpha
 ---
 apiVersion: v1
 kind: Namespace
@@ -370,7 +370,7 @@ Secret; it creates both again if the API returns.
 | `make docker-build` | Builds and smoke tests the image and pushes it to the local registry, using the `ci` repository checked out next to this one |
 
 `make help` lists the rest. CI runs from the shared workflows in
-[sealhouse/ci](https://github.com/sealhouse/ci).
+[securesign-pqc/ci](https://github.com/securesign-pqc/ci).
 
 ## License
 

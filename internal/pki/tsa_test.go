@@ -17,7 +17,7 @@ import (
 	"github.com/sigstore/timestamp-authority/v2/pkg/signer"
 	tsx509 "github.com/sigstore/timestamp-authority/v2/pkg/x509"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
 )
 
 // passesUpstreamChecks runs the timestamp-server's own startup checks on

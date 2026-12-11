@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
 )
 
 // PublicKeyPEM is the data key of a transparency log's public checkpoint
