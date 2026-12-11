@@ -38,14 +38,6 @@ import (
 	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
-// newLogInstance is an instance with the identity log alone.
-func newLogInstance(ns string) *pqcv1alpha1.SecureSignPQC {
-	return &pqcv1alpha1.SecureSignPQC{
-		Namespace: ns, Name: "demo",
-		Spec: pqcv1alpha1.SecureSignPQCSpec{Version: "2.0"},
-	}
-}
-
 var shardDeployment = controller.RekorShardName("demo", 1)
 
 // publishedLog returns the trusted root's only transparency log.
