@@ -386,10 +386,6 @@ func installReady(t *testing.T, ns string, timeout time.Duration) {
 	if err := k8s.Create(context.Background(), cr); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, timeout, "TSA Deployment", func() error {
-		return k8s.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: controller.TSAName("demo")}, &appsv1.Deployment{})
-	})
-	markAvailable(t, ns)
 	eventually(t, timeout, "Ready", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, "True", "")
 	})

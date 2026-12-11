@@ -116,6 +116,7 @@ func TestFulcioInstall(t *testing.T) {
 	userCfg, _ := operatorUser(t, opns)
 	startOperatorWith(t, userCfg, opns, nil)
 	ns := createNamespace(t, "fulcio")
+	holdRollouts(t, ns)
 	cr := newInstance(ns)
 	if err := k8s.Create(ctx, cr); err != nil {
 		t.Fatal(err)
@@ -161,7 +162,7 @@ func TestFulcioInstall(t *testing.T) {
 	eventually(t, 10*time.Second, "FulcioReady False while rolling out", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionFulcioReady, metav1.ConditionFalse, "Progressing")
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady"); err != nil {
@@ -191,7 +192,7 @@ func TestFulcioInstall(t *testing.T) {
 	if got := fulcioIssuers(t, ns)[testIssuer.IssuerURL]["ClientID"]; got != "other" {
 		t.Errorf("config ClientID %q after the change", got)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready after the roll", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady")
 	})
@@ -228,10 +229,11 @@ func TestFulcioIntermediateRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "fulciorotate")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "")
 	})
@@ -269,7 +271,7 @@ func TestFulcioIntermediateRotation(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	getSecret(t, ns, controller.FulcioIntermediateSecretName("demo", 1, 1))
 
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "intermediate 1-1 retired", func() error {
 		cr := getCR(t, ns)
 		if got := fulcioCAStages(cr); got != "Root 1-0 Active,Intermediate 1-2 Active,Intermediate 1-1 Retired" {

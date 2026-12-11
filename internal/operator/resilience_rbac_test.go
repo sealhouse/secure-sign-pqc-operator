@@ -63,8 +63,8 @@ func TestResilienceRBACRemoved(t *testing.T) {
 	if d := before.diff(readOperands(t, ns)); len(d) > 0 {
 		t.Fatalf("operands changed: %v", d)
 	}
-	// The new replica count is a rollout; play the Deployment controller.
-	markAvailable(t, ns)
+	// The new replica count is a rollout.
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready and not Degraded", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionReady, "True", ""); err != nil {

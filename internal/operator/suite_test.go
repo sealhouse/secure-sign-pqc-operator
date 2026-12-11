@@ -91,7 +91,7 @@ func freshEnv(t *testing.T) {
 		if err := stopEnv(env); err != nil {
 			t.Errorf("envtest stop: %v", err)
 		}
-		testEnv, cfg, k8s = nil, nil, nil
+		testEnv, cfg, k8s, rollout = nil, nil, nil, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +101,7 @@ func freshEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	testEnv, cfg, k8s = env, c, kc
+	rollout = startRollouts(t, c, kc)
 }
 
 func zapLevel() zapcore.Level {

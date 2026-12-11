@@ -43,7 +43,7 @@ func reconcileReady(t *testing.T, ns string) {
 		t.Fatal(err)
 	}
 	reconcileOnce(t, k8s, ns)
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	reconcileOnce(t, k8s, ns)
 	if err := conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, ""); err != nil {
 		t.Fatal(err)
@@ -162,6 +162,7 @@ func (s staleCR) Get(ctx context.Context, key client.ObjectKey, obj client.Objec
 func TestStaleCacheKeepsRetiredKey(t *testing.T) {
 	freshEnv(t)
 	ns := createNamespace(t, "stale")
+	holdRollouts(t, ns)
 	reconcileReady(t, ns)
 	setSpec(t, ns, func(s *pqcv1alpha1.SecureSignPQCSpec) {
 		s.TSA.Signing.Algorithm = pqcv1alpha1.MLDSA87
@@ -173,7 +174,7 @@ func TestStaleCacheKeepsRetiredKey(t *testing.T) {
 	if got := signerStatus(stale); got != "2:ML-DSA-87:Pending,1:ML-DSA-65:Active" {
 		t.Fatalf("signers %s before the rollout", got)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	reconcileOnce(t, k8s, ns)
 	if got := signerStatus(getCR(t, ns)); got != want {
 		t.Fatalf("signers %s after the rollout, want %s", got, want)
