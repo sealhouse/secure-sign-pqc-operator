@@ -144,6 +144,8 @@ type logRecord struct {
 	validFrom time.Time
 	validTo   time.Time
 	logID     []byte
+	// checkpoint is a frozen shard's final checkpoint.
+	checkpoint string
 }
 
 // frozen reports whether the shard has stopped accepting entries.
@@ -308,6 +310,7 @@ func decodeLogRecord(cm *corev1.ConfigMap) (logRecord, error) {
 		if rec.validTo, err = time.Parse(time.RFC3339, v); err != nil {
 			return logRecord{}, fmt.Errorf("%s: %w", logValidToKey, err)
 		}
+		rec.checkpoint = cm.Data[logCheckpointKey]
 	}
 	return rec, nil
 }
@@ -315,35 +318,36 @@ func decodeLogRecord(cm *corev1.ConfigMap) (logRecord, error) {
 // freezeLogRecord records the end of a shard's validity, once, after its
 // writer has stopped, with its last checkpoint signed again at that end: a
 // checkpoint signed no earlier than the end is the final one. The end is
-// rounded up so it follows the last entry.
-func (r *SecureSignPQCReconciler) freezeLogRecord(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, l logRecord, k *mldsa.PrivateKey) error {
+// rounded up so it follows the last entry. It returns the frozen record.
+func (r *SecureSignPQCReconciler) freezeLogRecord(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, l logRecord, k *mldsa.PrivateKey) (logRecord, error) {
 	var cm corev1.ConfigMap
 	if err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: l.name}, &cm); err != nil {
-		return err
+		return logRecord{}, err
 	}
 	if _, ok := cm.Data[logValidToKey]; ok {
-		return nil
+		return decodeLogRecord(&cm)
 	}
 	served, err := r.readCheckpoint(ctx, "http://"+rekorServiceHost(cr, l.shard)+rekorCheckpointPath)
 	if err != nil {
-		return fmt.Errorf("read shard %d's last checkpoint: %w", l.shard, err)
+		return logRecord{}, fmt.Errorf("read shard %d's last checkpoint: %w", l.shard, err)
 	}
 	last, err := pki.OpenCheckpoint(served, l.origin, l.pub)
 	if err != nil {
-		return fmt.Errorf("shard %d's last checkpoint: %w", l.shard, err)
+		return logRecord{}, fmt.Errorf("shard %d's last checkpoint: %w", l.shard, err)
 	}
 	end := time.Now().UTC().Add(time.Second).Truncate(time.Second)
 	final, err := pki.SignCheckpoint(last.Checkpoint, k, end)
 	if err != nil {
-		return err
+		return logRecord{}, err
 	}
 	cm.Data[logCheckpointKey] = string(final)
 	cm.Data[logValidToKey] = end.Format(time.RFC3339)
 	if err := r.Update(ctx, &cm); err != nil {
-		return err
+		return logRecord{}, err
 	}
 	logf.FromContext(ctx).Info("froze identity log shard", "shard", l.shard, "validTo", cm.Data[logValidToKey], "size", last.Size)
-	return nil
+	l.validTo, l.checkpoint = end, string(final)
+	return l, nil
 }
 
 // readCheckpoint fetches a shard's checkpoint from its Service.
@@ -553,6 +557,9 @@ var nginxResources = corev1.ResourceList{
 func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, image, nginxImage, fips string, frozen bool, oidc oidcConfig) (*appsv1ac.DeploymentApplyConfiguration, error) {
 	labels := rekorLabels(cr, rec.shard)
 	hash := configHash(rekorConfigData(rekorNoIssuers))
+	// One writer per volume: the old pod stops before a new one opens the
+	// log.
+	strategy := appsv1ac.DeploymentStrategy().WithType(appsv1.RecreateDeploymentStrategyType)
 	confKey := rekorNginxConfKey
 	if frozen {
 		confKey = rekorNginxFrozenConfKey
@@ -596,6 +603,17 @@ func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, im
 			return nil, err
 		}
 		pod.WithContainers(nginx)
+		if rec.frozen() {
+			data := rekorConfigData(rekorNoIssuers)
+			data[logCheckpointKey] = rec.checkpoint
+			hash = configHash(data)
+			// No writer is left, so a new pod starts before the old one
+			// stops, on its node, where the volume is attached.
+			strategy = appsv1ac.DeploymentStrategy().WithType(appsv1.RollingUpdateDeploymentStrategyType).
+				WithRollingUpdate(appsv1ac.RollingUpdateDeployment().
+					WithMaxSurge(intstr.FromInt32(1)).WithMaxUnavailable(intstr.FromInt32(0)))
+			withSameNodeAffinity(pod, rekorSelector(cr, rec.shard))
+		}
 	} else {
 		server := corev1ac.Container().
 			WithName("rekor-server").
@@ -643,15 +661,27 @@ func rekorDeployment(cr *pqcv1alpha1.SecureSignPQC, rec logRecord, keySecret, im
 		WithLabels(labels).
 		WithOwnerReferences(ownerReference(cr)).
 		WithSpec(appsv1ac.DeploymentSpec().
-			// One writer per volume: the old pod stops before a new one
-			// opens the log.
 			WithReplicas(1).
-			WithStrategy(appsv1ac.DeploymentStrategy().WithType(appsv1.RecreateDeploymentStrategyType)).
+			WithStrategy(strategy).
 			WithSelector(metav1ac.LabelSelector().WithMatchLabels(rekorSelector(cr, rec.shard))).
 			WithTemplate(corev1ac.PodTemplateSpec().
 				WithLabels(labels).
 				WithAnnotations(map[string]string{RekorConfigHashAnnotation: hash}).
 				WithSpec(pod))), nil
+}
+
+// withSameNodeAffinity requires pod to run on a node with a pod matching
+// selector, when there is one, besides any affinity it has.
+func withSameNodeAffinity(pod *corev1ac.PodSpecApplyConfiguration, selector map[string]string) {
+	if pod.Affinity == nil {
+		pod.WithAffinity(corev1ac.Affinity())
+	}
+	if pod.Affinity.PodAffinity == nil {
+		pod.Affinity.WithPodAffinity(corev1ac.PodAffinity())
+	}
+	pod.Affinity.PodAffinity.WithRequiredDuringSchedulingIgnoredDuringExecution(corev1ac.PodAffinityTerm().
+		WithLabelSelector(metav1ac.LabelSelector().WithMatchLabels(selector)).
+		WithTopologyKey(corev1.LabelHostname))
 }
 
 func rekorService(cr *pqcv1alpha1.SecureSignPQC, shard int32) *corev1ac.ServiceApplyConfiguration {
@@ -822,21 +852,23 @@ func (r *SecureSignPQCReconciler) reconcileRekor(ctx context.Context, cr *pqcv1a
 	froze := false
 	for _, l := range records[1:] {
 		frozen := l.shard != writer.shard
-		if err := r.applyShard(ctx, cr, l, keys[l.shard].secret, image, nginxImage, fips, frozen, oidc); err != nil {
-			return rollout{}, nil, err
-		}
-		if !frozen || l.frozen() {
-			continue
-		}
-		stopped, err := r.writerStopped(ctx, cr, l.shard, nginxImage)
-		if err != nil {
-			return rollout{}, nil, err
-		}
-		if stopped {
-			if err := r.freezeLogRecord(ctx, cr, l, keys[l.shard].key); err != nil {
+		if frozen && !l.frozen() {
+			stopped, err := r.writerStopped(ctx, cr, l.shard, nginxImage)
+			if err != nil {
 				return rollout{}, nil, err
 			}
-			froze = true
+			// Freezing before the apply rolls a new pod onto the final
+			// checkpoint; the kubelet would mount it in the running pod only
+			// at its next sync, up to a minute or so later.
+			if stopped {
+				if l, err = r.freezeLogRecord(ctx, cr, l, keys[l.shard].key); err != nil {
+					return rollout{}, nil, err
+				}
+				froze = true
+			}
+		}
+		if err := r.applyShard(ctx, cr, l, keys[l.shard].secret, image, nginxImage, fips, frozen, oidc); err != nil {
+			return rollout{}, nil, err
 		}
 	}
 	if froze {
