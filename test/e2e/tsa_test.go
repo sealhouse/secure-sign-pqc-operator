@@ -111,6 +111,7 @@ func TestMetricsScraper(t *testing.T) {
 // timestamp through the Service and verifies the response against the
 // instance's published trust anchor.
 func TestTimestamp(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const algorithm = pqcv1alpha1.MLDSA87
 	cr := &pqcv1alpha1.SecureSignPQC{
@@ -204,9 +205,10 @@ func TestTimestamp(t *testing.T) {
 // rotation verify against the trusted root, new ones chain to the new
 // CA, and the old CA keys are deleted.
 func TestCARotation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cr := &pqcv1alpha1.SecureSignPQC{
-		Namespace: namespace, Name: "e2e-rotate",
+		Namespace: namespace, Name: "e2e-ca",
 		Spec: pqcv1alpha1.SecureSignPQCSpec{
 			Version: "2.0", Fulcio: pqcv1alpha1.FulcioSpec{Enabled: true}, OIDC: fulcioOIDCSpec(),
 			Rekor: pqcv1alpha1.RekorSpec{Storage: logStorage},

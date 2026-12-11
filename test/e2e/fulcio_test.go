@@ -53,6 +53,7 @@ func fulcioOIDCSpec() pqcv1alpha1.OIDCSpec {
 // with a service account token and an ML-DSA CSR, and verifies the
 // certificate against the instance's published trusted root.
 func TestFulcioSigningCertificate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const caAlgorithm, keyAlgorithm = pqcv1alpha1.MLDSA87, pqcv1alpha1.MLDSA44
 	issuerURL := clusterIssuerURL(t)
