@@ -256,6 +256,7 @@ func takeLogKey(keys map[string]types.UID, instance string) bool {
 // identity log it can write to, and the new operator took the leader lease
 // without waiting it out.
 func TestUpgrade(t *testing.T) {
+	t.Parallel()
 	if upgraded == nil {
 		t.Skip("no previous alpha head: this is the first alpha")
 	}
@@ -344,6 +345,7 @@ func waitTSAIntermediate(ctx context.Context, cr *pqcv1alpha1.SecureSignPQC, roo
 // ML-DSA-87 at signer generation 2 stays Ready across the upgrade on the
 // same keys, without the new operator issuing one.
 func TestUpgradeKeepsSigningSettings(t *testing.T) {
+	t.Parallel()
 	if upgraded == nil {
 		t.Skip("no previous alpha head: this is the first alpha")
 	}

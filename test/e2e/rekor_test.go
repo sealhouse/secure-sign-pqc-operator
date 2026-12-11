@@ -49,6 +49,7 @@ import (
 // its inclusion proof and checkpoint against the instance's trusted root,
 // the only thing a client trusts.
 func TestIdentityLog(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "e2e-log",
@@ -339,6 +340,7 @@ func servesCheckpoint(ctx context.Context, ns, service, origin string, v signedn
 // ending after its last entry, and serves its last checkpoint signed again
 // at that end.
 func TestShardRotation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cr := &pqcv1alpha1.SecureSignPQC{
 		Namespace: namespace, Name: "e2e-rotate",

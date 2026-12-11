@@ -29,6 +29,8 @@ const managerContainer = "manager"
 // TestOperandImageFromCSV rewrites the TSA image variable on the installed
 // CSV, as a release pipeline rewrites image references, and checks the
 // operator deploys the rewritten reference rather than its embedded pin.
+// It restarts the operator and changes every v2.0 TSA's image, so it stays
+// serial and finishes before the parallel tests start.
 func TestOperandImageFromCSV(t *testing.T) {
 	ctx := t.Context()
 	name := versions.RelatedImageEnv(versions.ImageTSA, v2_0.Version)

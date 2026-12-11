@@ -31,6 +31,7 @@ const rekorAudience = "sealhouse-e2e-rekor"
 // audience is refused. Two CI issuers, one with a built-in provider and one
 // with its own, show the log loads their metadata.
 func TestRekorClusterIssuer(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	issuerURL := clusterIssuerURL(t)
 
