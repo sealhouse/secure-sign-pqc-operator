@@ -175,7 +175,7 @@ func TestFulcioSwitch(t *testing.T) {
 	eventually(t, 30*time.Second, "TSA Deployment", func() error {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSAName("demo")}, &appsv1.Deployment{})
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready with the TSA and Fulcio", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionTSAReady, metav1.ConditionTrue, "Available"); err != nil {
@@ -318,70 +318,6 @@ func conditionIs(cr *pqcv1alpha1.SecureSignPQC, condType string, status metav1.C
 		return fmt.Errorf("%s is %s/%s (%s), want %s/%s", condType, c.Status, c.Reason, c.Message, status, reason)
 	}
 	return nil
-}
-
-// markAvailable plays the Deployment controller, which envtest lacks, for
-// the TSA template that mounts the newest signer Secret.
-func markAvailable(t *testing.T, ns string) {
-	t.Helper()
-	ctx := context.Background()
-	eventually(t, 30*time.Second, "TSA Deployment marked available", func() error {
-		newest, err := newestSigner(ctx, ns)
-		if err != nil {
-			return err
-		}
-		var d appsv1.Deployment
-		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSAName("demo")}, &d); err != nil {
-			return err
-		}
-		mounted := ""
-		for _, v := range d.Spec.Template.Spec.Volumes {
-			if v.Name == "signer" && v.Secret != nil {
-				mounted = v.Secret.SecretName
-			}
-		}
-		if mounted != newest {
-			return fmt.Errorf("template mounts %q, newest signer is %q", mounted, newest)
-		}
-		n := ptr.Deref(d.Spec.Replicas, 1)
-		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: n, UpdatedReplicas: n, ReadyReplicas: n, AvailableReplicas: n}
-		return k8s.Status().Update(ctx, &d)
-	})
-	markFulcioAvailable(t, ns)
-}
-
-// markFulcioAvailable plays the Deployment controller for the Fulcio
-// template that mounts the newest Fulcio intermediate, if the instance
-// runs Fulcio.
-func markFulcioAvailable(t *testing.T, ns string) {
-	t.Helper()
-	ctx := context.Background()
-	spec := getCR(t, ns).Spec
-	if !spec.Fulcio.Enabled || len(spec.OIDC.Issuers) == 0 {
-		return
-	}
-	eventually(t, 30*time.Second, "Fulcio Deployment marked available", func() error {
-		newest, err := newestFulcioIntermediate(ctx, ns)
-		if err != nil {
-			return err
-		}
-		var d appsv1.Deployment
-		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.FulcioName("demo")}, &d); err != nil {
-			return err
-		}
-		mounted := ""
-		for _, v := range d.Spec.Template.Spec.Volumes {
-			if v.Name == "ca" && v.Secret != nil {
-				mounted = v.Secret.SecretName
-			}
-		}
-		if mounted != newest {
-			return fmt.Errorf("Fulcio template mounts %q, newest intermediate is %q", mounted, newest)
-		}
-		n := ptr.Deref(d.Spec.Replicas, 1)
-		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: n, UpdatedReplicas: n, ReadyReplicas: n, AvailableReplicas: n}
-		return k8s.Status().Update(ctx, &d)
-	})
 }
 
 // newestFulcioIntermediate names the Fulcio intermediate Secret with the
@@ -529,6 +465,7 @@ func TestTSAInstall(t *testing.T) {
 	opns := createNamespace(t, "op")
 	startOperator(t, opns, nil)
 	ns := createNamespace(t, "install")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +499,7 @@ func TestTSAInstall(t *testing.T) {
 	eventually(t, 10*time.Second, "Ready False while rolling out", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionTSAReady, metav1.ConditionFalse, "Progressing")
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady"); err != nil {
@@ -712,7 +649,7 @@ func TestExistingSignerIsUsed(t *testing.T) {
 	if got := caSecret(t, ns, 1, 1); got.UID != preCA.UID {
 		t.Fatal("pre-existing CA Secret was replaced")
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "key status", func() error {
 		cr := getCR(t, ns)
 		keys := cr.Status.TSA
@@ -791,13 +728,14 @@ func TestTSALeafRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "rotate")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 30*time.Second, "signer 1", func() error {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSASignerSecretName("demo", 1, 1, 1)}, &corev1.Secret{})
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready on signer 1", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "")
 	})
@@ -836,7 +774,7 @@ func TestTSALeafRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "signer 1 retired", func() error {
 		cr := getCR(t, ns)
 		if got := signerStatus(cr); got != "2:ML-DSA-87:Active,1:ML-DSA-65:Retired" {
@@ -868,6 +806,7 @@ func TestWeakerSignerNeedsAcceptance(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "weaker")
+	holdRollouts(t, ns)
 	cr := newInstance(ns)
 	cr.Spec.TSA.Signing.Algorithm = pqcv1alpha1.MLDSA87
 	if err := k8s.Create(ctx, cr); err != nil {
@@ -915,12 +854,12 @@ func TestRecreatedInstanceBehindGeneration(t *testing.T) {
 	eventually(t, 30*time.Second, "signer 1", func() error {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSASignerSecretName("demo", 1, 1, 1)}, &corev1.Secret{})
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	setSpec(t, ns, func(s *pqcv1alpha1.SecureSignPQCSpec) { s.TSA.Signing.SignerGeneration = 2 })
 	eventually(t, 30*time.Second, "signer 2", func() error {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.TSASignerSecretName("demo", 1, 1, 2)}, &corev1.Secret{})
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "signer 1 deleted", func() error {
 		if got, want := keySecrets(t, ns), []string{"demo-tsa-intermediate-1-1", "demo-tsa-root-1", "demo-tsa-signer-1-1-2"}; !slices.Equal(got, want) {
 			return fmt.Errorf("key Secrets %v", got)
@@ -946,7 +885,7 @@ func TestRecreatedInstanceBehindGeneration(t *testing.T) {
 	}
 
 	setSpec(t, ns, func(s *pqcv1alpha1.SecureSignPQCSpec) { s.TSA.Signing.SignerGeneration = 2 })
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready on signer 2", func() error {
 		cr := getCR(t, ns)
 		if got := signerStatus(cr); got != "2:ML-DSA-65:Active" {
@@ -974,7 +913,7 @@ func TestExpiringCAReported(t *testing.T) {
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "CertificatesExpiring", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionCertificatesExpiring, metav1.ConditionTrue, "CAExpiring"); err != nil {
@@ -1061,6 +1000,7 @@ func TestExpiryCheckedOnResync(t *testing.T) {
 	freshEnv(t)
 	ctx := context.Background()
 	ns := createNamespace(t, "resync")
+	holdRollouts(t, ns)
 	root, ca := newCA(t, pqcv1alpha1.MLDSA65)
 	leaf, err := ca.IssueLeaf(pqcv1alpha1.MLDSA65, "preexisting", time.Now().Add(-pki.LeafValidity+time.Hour))
 	if err != nil {
@@ -1076,7 +1016,7 @@ func TestExpiryCheckedOnResync(t *testing.T) {
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 5*time.Second, "not expiring yet", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionCertificatesExpiring, metav1.ConditionFalse, "NotExpiring")
 	})
@@ -1102,7 +1042,7 @@ func mountedSigner(ctx context.Context, ns string) (string, error) {
 // readyOn waits for the instance to be Ready with the pods on signer.
 func readyOn(t *testing.T, ns, signer string) {
 	t.Helper()
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready on "+signer, func() error {
 		got, err := mountedSigner(context.Background(), ns)
 		if err != nil {
@@ -1160,6 +1100,7 @@ func TestTSAIntermediateRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "introtate")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -1227,6 +1168,7 @@ func TestTSARootRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "rootrotate")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -1273,6 +1215,7 @@ func TestDeletedRootKeyNeedsRootRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "rootkey")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -1323,6 +1266,7 @@ func TestCARotationHeld(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "held")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -1355,7 +1299,7 @@ func TestCARotationHeld(t *testing.T) {
 		return nil
 	})
 
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	rotationPending(t, ns, 1, 3, controller.TSASignerSecretName("demo", 1, 3, 1))
 	readyOn(t, ns, controller.TSASignerSecretName("demo", 1, 3, 1))
 	eventually(t, 30*time.Second, "both rotations done", func() error {
@@ -1373,6 +1317,7 @@ func TestWeakerCANeedsAcceptance(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "weakerca")
+	holdRollouts(t, ns)
 	cr := newInstance(ns)
 	cr.Spec.TSA.Signing.Algorithm = pqcv1alpha1.MLDSA87
 	if err := k8s.Create(ctx, cr); err != nil {

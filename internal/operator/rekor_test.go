@@ -48,27 +48,6 @@ func newLogInstance(ns string) *pqcv1alpha1.SecureSignPQC {
 
 var shardDeployment = controller.RekorShardName("demo", 1)
 
-// markLogAvailable plays the Deployment controller for shard 1.
-func markLogAvailable(t *testing.T, ns string) {
-	t.Helper()
-	markShardAvailable(t, ns, 1)
-}
-
-// markShardAvailable plays the Deployment controller for a shard's
-// current template.
-func markShardAvailable(t *testing.T, ns string, shard int32) {
-	t.Helper()
-	ctx := context.Background()
-	eventually(t, 30*time.Second, fmt.Sprintf("Rekor shard %d Deployment marked available", shard), func() error {
-		var d appsv1.Deployment
-		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.RekorShardName("demo", shard)}, &d); err != nil {
-			return err
-		}
-		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
-		return k8s.Status().Update(ctx, &d)
-	})
-}
-
 // publishedLog returns the trusted root's only transparency log.
 func publishedLog(ctx context.Context, ns string) (*prototrustroot.TransparencyLogInstance, error) {
 	logs, err := publishedLogs(ctx, ns)
@@ -161,6 +140,7 @@ func TestRekorInstall(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "rekor")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newLogInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +198,7 @@ func TestRekorInstall(t *testing.T) {
 	eventually(t, 10*time.Second, "RekorReady False while rolling out", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionRekorReady, metav1.ConditionFalse, "")
 	})
-	markLogAvailable(t, ns)
+	rollOutLog(t, ns)
 	eventually(t, 30*time.Second, "Ready", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady"); err != nil {
@@ -403,10 +383,11 @@ func TestRekorShardRotation(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), func(o *Options) { o.ReadCheckpoint = servedCheckpoints })
 	ns := createNamespace(t, "rekor-rotate")
+	holdRollouts(t, ns)
 	if err := k8s.Create(ctx, newLogInstance(ns)); err != nil {
 		t.Fatal(err)
 	}
-	markShardAvailable(t, ns, 1)
+	rollOutShard(t, ns, 1)
 	eventually(t, 30*time.Second, "shard 1 active", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionRekorShardRotation, metav1.ConditionFalse, "NoRotation")
 	})
@@ -453,7 +434,7 @@ func TestRekorShardRotation(t *testing.T) {
 		t.Fatalf("shard 3 log record during the rotation to 2: got %v, want NotFound", err)
 	}
 
-	markShardAvailable(t, ns, 2)
+	rollOutShard(t, ns, 2)
 	waitReadOnly(t, ns, 1)
 	var rec corev1.ConfigMap
 	if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: controller.RekorLogName("demo", 1)}, &rec); err != nil {
@@ -470,7 +451,7 @@ func TestRekorShardRotation(t *testing.T) {
 	}
 
 	stopped := time.Now().Truncate(time.Second)
-	markShardAvailable(t, ns, 1)
+	rollOutShard(t, ns, 1)
 	eventually(t, 30*time.Second, "shard 1 frozen and shard 3 started", func() error {
 		cr := getCR(t, ns)
 		if got := shardStages(cr); got != "3:Pending 2:Active 1:Frozen" {
@@ -483,9 +464,9 @@ func TestRekorShardRotation(t *testing.T) {
 		t.Error("only frozen shard 1 should be read-only while shard 3 rolls out")
 	}
 
-	markShardAvailable(t, ns, 3)
+	rollOutShard(t, ns, 3)
 	waitReadOnly(t, ns, 2)
-	markShardAvailable(t, ns, 2)
+	rollOutShard(t, ns, 2)
 	eventually(t, 30*time.Second, "rotation to shard 3 done", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionRekorShardRotation, metav1.ConditionFalse, "NoRotation"); err != nil {
@@ -589,7 +570,7 @@ func TestRekorExternalShards(t *testing.T) {
 		}
 		return nil
 	})
-	markLogAvailable(t, ns)
+	rollOutLog(t, ns)
 	eventually(t, 30*time.Second, "Ready with its Ingresses", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionRekorIngressReady, metav1.ConditionTrue, "Applied"); err != nil {

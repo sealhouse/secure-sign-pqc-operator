@@ -33,6 +33,7 @@ func TestPodOptions(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "podopts")
+	holdRollouts(t, ns)
 	cr := newInstance(ns)
 	cr.Spec.TSA.Tolerations = []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
 	cr.Spec.TSA.PriorityClassName = "tsa-critical"
@@ -110,7 +111,7 @@ func TestPodOptions(t *testing.T) {
 		}
 		return nil
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready", func() error {
 		return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "AllComponentsReady")
 	})

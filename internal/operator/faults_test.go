@@ -144,7 +144,7 @@ func TestAPIErrorsDegradeAndRecover(t *testing.T) {
 			first := signerSecret(t, ns, 1, 1, 1)
 
 			f.set(nil)
-			markAvailable(t, ns)
+			rollOut(t, ns)
 			eventually(t, 30*time.Second, "recovered", func() error {
 				cr := getCR(t, ns)
 				if err := conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionFalse, ""); err != nil {
@@ -177,7 +177,7 @@ func TestAPIErrorsDegradeAndRecover(t *testing.T) {
 			t.Fatal("conflicts marked the instance Degraded")
 		}
 		f.set(nil)
-		markAvailable(t, ns)
+		rollOut(t, ns)
 		eventually(t, 30*time.Second, "Ready after conflicts", func() error {
 			return conditionIs(getCR(t, ns), pqcv1alpha1.ConditionReady, metav1.ConditionTrue, "")
 		})
@@ -241,7 +241,7 @@ func TestComponentsConvergeIndependently(t *testing.T) {
 		f.setFor(tsa, apierrors.NewInternalError(fmt.Errorf("injected")))
 		defer f.setFor(tsa, nil)
 		instance(ns)
-		markLogAvailable(t, ns)
+		rollOutLog(t, ns)
 		eventually(t, 30*time.Second, "log available while the TSA fails", func() error {
 			cr := getCR(t, ns)
 			if err := conditionIs(cr, pqcv1alpha1.ConditionRekorReady, metav1.ConditionTrue, "Available"); err != nil {
@@ -250,7 +250,7 @@ func TestComponentsConvergeIndependently(t *testing.T) {
 			return conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionTrue, "InternalError")
 		})
 		f.setFor(tsa, nil)
-		markAvailable(t, ns)
+		rollOut(t, ns)
 		eventually(t, 30*time.Second, "Ready once the TSA recovers", func() error {
 			cr := getCR(t, ns)
 			if err := conditionIs(cr, pqcv1alpha1.ConditionDegraded, metav1.ConditionFalse, ""); err != nil {
@@ -265,7 +265,7 @@ func TestComponentsConvergeIndependently(t *testing.T) {
 		f.setFor(tsa, apierrors.NewInvalid(schema.GroupKind{Group: "apps", Kind: "Deployment"}, tsa, nil))
 		defer f.setFor(tsa, nil)
 		instance(ns)
-		markLogAvailable(t, ns)
+		rollOutLog(t, ns)
 		eventually(t, 30*time.Second, "log available while the TSA is refused", func() error {
 			cr := getCR(t, ns)
 			if err := conditionIs(cr, pqcv1alpha1.ConditionRekorReady, metav1.ConditionTrue, "Available"); err != nil {
@@ -491,6 +491,7 @@ func TestStatusNotWrittenToRecreatedInstance(t *testing.T) {
 	}
 	startOperator(t, createNamespace(t, "op"), func(o *Options) { o.Manager.NewClient = f.newClient })
 	ns := createNamespace(t, "recreated")
+	holdRollouts(t, ns)
 	old := newInstance(ns)
 	if err := k8s.Create(ctx, old); err != nil {
 		t.Fatal(err)
@@ -543,7 +544,7 @@ func TestConditionsObserveTheirGeneration(t *testing.T) {
 	if err := k8s.Create(ctx, cr); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "Ready, every condition at generation 1", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionReady, metav1.ConditionTrue, ""); err != nil {

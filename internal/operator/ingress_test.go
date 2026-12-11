@@ -78,12 +78,13 @@ func TestIngressKubernetes(t *testing.T) {
 	ctx := context.Background()
 	startOperator(t, createNamespace(t, "op"), nil)
 	ns := createNamespace(t, "ingress")
+	holdRollouts(t, ns)
 	cr := newInstance(ns)
 	cr.Spec.TSA.Ingress = pqcv1alpha1.IngressSpec{Enabled: true, Labels: map[string]string{"shard": "a"}}
 	if err := k8s.Create(ctx, cr); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "IngressHostRequired", func() error {
 		cr := getCR(t, ns)
 		if err := conditionIs(cr, pqcv1alpha1.ConditionTSAIngressReady, metav1.ConditionFalse, "IngressHostRequired"); err != nil {
@@ -98,7 +99,7 @@ func TestIngressKubernetes(t *testing.T) {
 		}
 		return nil
 	})
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	eventually(t, 30*time.Second, "signer 1 retired", func() error {
 		if got, want := keySecrets(t, ns), []string{"demo-tsa-intermediate-1-1", "demo-tsa-root-1", "demo-tsa-signer-1-1-2"}; !slices.Equal(got, want) {
 			return fmt.Errorf("key Secrets %v", got)
@@ -175,7 +176,7 @@ func TestIngressOpenShift(t *testing.T) {
 	if err := k8s.Create(ctx, cr); err != nil {
 		t.Fatal(err)
 	}
-	markAvailable(t, ns)
+	rollOut(t, ns)
 	host := "demo-tsa-" + ns + ".apps.example.com"
 	eventually(t, 30*time.Second, "external URL", func() error {
 		cr := getCR(t, ns)
