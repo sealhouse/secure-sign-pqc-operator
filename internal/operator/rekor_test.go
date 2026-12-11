@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -452,6 +453,7 @@ func TestRekorShardRotation(t *testing.T) {
 		return nil
 	})
 	checkShardOneFrozen(t, ns, stopped, key1)
+	checkFrozenRollsOver(t, ns, 1)
 	if !readOnly(t, ns, 1) || readOnly(t, ns, 2) || readOnly(t, ns, 3) {
 		t.Error("only frozen shard 1 should be read-only while shard 3 rolls out")
 	}
@@ -519,6 +521,30 @@ func checkShardOneFrozen(t *testing.T, ns string, stopped time.Time, key1 *corev
 	}
 	if again := getSecret(t, ns, controller.RekorKeySecretName("demo", 1)); again.UID != key1.UID {
 		t.Error("frozen shard 1's key was replaced")
+	}
+}
+
+// checkFrozenRollsOver checks that a frozen shard's template mounts its
+// final checkpoint through a rolling update on the old pod's node, so it
+// serves that checkpoint without waiting for the kubelet or stopping.
+func checkFrozenRollsOver(t *testing.T, ns string, shard int32) {
+	t.Helper()
+	var d appsv1.Deployment
+	key := client.ObjectKey{Namespace: ns, Name: controller.RekorShardName("demo", shard)}
+	if err := k8s.Get(context.Background(), key, &d); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.Spec.Strategy; s.Type != appsv1.RollingUpdateDeploymentStrategyType || s.RollingUpdate == nil ||
+		s.RollingUpdate.MaxUnavailable.IntValue() != 0 {
+		t.Errorf("frozen shard %d strategy %+v, want a rolling update that keeps a pod serving", shard, s)
+	}
+	a := d.Spec.Template.Spec.Affinity
+	if a == nil || a.PodAffinity == nil || !slices.ContainsFunc(a.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution,
+		func(term corev1.PodAffinityTerm) bool {
+			return term.TopologyKey == corev1.LabelHostname && term.LabelSelector != nil &&
+				maps.Equal(term.LabelSelector.MatchLabels, d.Spec.Selector.MatchLabels)
+		}) {
+		t.Errorf("frozen shard %d affinity %+v, want its pods' node", shard, a)
 	}
 }
 

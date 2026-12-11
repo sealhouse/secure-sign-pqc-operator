@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/utils/ptr"
 
@@ -157,6 +159,58 @@ func TestRekorFrozenDeployment(t *testing.T) {
 	}
 }
 
+// Until its record has the final checkpoint, a frozen shard's pod replaces
+// the writer's with Recreate. The final checkpoint then rolls a new pod onto
+// the old pod's node, where the volume is attached, before the old pod stops.
+func TestRekorFrozenDeploymentRollsOntoFinalCheckpoint(t *testing.T) {
+	cr := testInstance()
+	cr.Spec.Rekor.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "disk", Operator: corev1.NodeSelectorOpIn, Values: []string{"ssd"}}},
+		}}},
+	}}
+	rec := testLogRecord(t, 1, "demo-rekor-1.ns.svc")
+	render := func(rec logRecord) *appsv1ac.DeploymentApplyConfiguration {
+		t.Helper()
+		d, err := rekorDeployment(cr, rec, "k", "r@sha256:1", "n@sha256:2", "on", true, oidcConfig{file: rekorNoIssuers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	stopping := render(rec)
+	if *stopping.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || stopping.Spec.Template.Spec.Affinity.PodAffinity != nil {
+		t.Errorf("before the freeze: strategy %s, pod affinity %v; the writer must stop first",
+			*stopping.Spec.Strategy.Type, stopping.Spec.Template.Spec.Affinity.PodAffinity)
+	}
+
+	rec.validTo, rec.checkpoint = time.Unix(1_800_000_100, 0), "final\n"
+	frozen := render(rec)
+	if s := frozen.Spec.Strategy; *s.Type != appsv1.RollingUpdateDeploymentStrategyType ||
+		s.RollingUpdate.MaxUnavailable.IntValue() != 0 || s.RollingUpdate.MaxSurge.IntValue() != 1 {
+		t.Errorf("frozen strategy %+v, want a new pod up before the old one stops", s)
+	}
+	hash := func(d *appsv1ac.DeploymentApplyConfiguration) string {
+		return d.Spec.Template.Annotations[RekorConfigHashAnnotation]
+	}
+	if hash(frozen) == hash(stopping) {
+		t.Error("the final checkpoint does not change the template")
+	}
+	rec.checkpoint = "other\n"
+	if hash(render(rec)) == hash(frozen) {
+		t.Error("the template does not follow the final checkpoint")
+	}
+	a := frozen.Spec.Template.Spec.Affinity
+	if a.NodeAffinity == nil {
+		t.Error("spec.rekor.affinity dropped")
+	}
+	terms := a.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	if len(terms) != 1 || *terms[0].TopologyKey != corev1.LabelHostname ||
+		!maps.Equal(terms[0].LabelSelector.MatchLabels, frozen.Spec.Selector.MatchLabels) {
+		t.Errorf("pod affinity %+v, want the shard's pods' node", terms)
+	}
+}
+
 func TestRekorPodOptionsApplyToServer(t *testing.T) {
 	cr := testInstance()
 	cr.Spec.Rekor.NodeSelector = map[string]string{"disk": "ssd"}
@@ -292,8 +346,10 @@ func TestDecodeLogRecordValidTo(t *testing.T) {
 		t.Fatalf("open record: %v, frozen %v", err, rec.frozen())
 	}
 	cm.Data[logValidToKey] = "2027-02-01T00:00:00Z"
-	if rec, err = decodeLogRecord(cm); err != nil || !rec.validTo.Equal(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("frozen record: %v, valid to %v", err, rec.validTo)
+	cm.Data[logCheckpointKey] = "final\n"
+	if rec, err = decodeLogRecord(cm); err != nil || !rec.validTo.Equal(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)) ||
+		rec.checkpoint != "final\n" {
+		t.Fatalf("frozen record: %v, valid to %v, checkpoint %q", err, rec.validTo, rec.checkpoint)
 	}
 	cm.Data[logValidToKey] = "soon"
 	if _, err := decodeLogRecord(cm); err == nil {
