@@ -7,7 +7,7 @@ domain: rhtas.redhat.com
 layout:
 - go.kubebuilder.io/v4
 projectName: secure-sign-pqc-operator
-repo: github.com/sealhouse/secure-sign-pqc-operator
+repo: github.com/securesign-pqc/secure-sign-pqc-operator
 resources:
 - api:
     crdVersion: v1
@@ -16,6 +16,6 @@ resources:
   domain: rhtas.redhat.com
   group: pqc
   kind: SecureSignPQC
-  path: github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1
+  path: github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1
   version: v1alpha1
 version: "3"

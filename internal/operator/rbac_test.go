@@ -11,7 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	manifests "github.com/sealhouse/secure-sign-pqc-operator/config"
+	manifests "github.com/securesign-pqc/secure-sign-pqc-operator/config"
 )
 
 // operatorUser is a user that holds only the RBAC the operator ships with:

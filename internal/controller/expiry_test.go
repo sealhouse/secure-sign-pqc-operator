@@ -12,9 +12,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/tuning"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/tuning"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
 )
 
 // fakeComponent adds checks, if any, and then fails with err, if set.

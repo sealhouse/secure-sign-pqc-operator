@@ -1,4 +1,4 @@
-module github.com/sealhouse/secure-sign-pqc-operator
+module github.com/securesign-pqc/secure-sign-pqc-operator
 
 go 1.27
 

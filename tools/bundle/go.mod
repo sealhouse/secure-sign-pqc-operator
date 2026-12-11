@@ -1,11 +1,11 @@
-module github.com/sealhouse/secure-sign-pqc-operator/tools/bundle
+module github.com/securesign-pqc/secure-sign-pqc-operator/tools/bundle
 
 go 1.27
 
 require (
 	github.com/blang/semver/v4 v4.0.0
 	github.com/operator-framework/api v0.45.0
-	github.com/sealhouse/secure-sign-pqc-operator v0.0.0
+	github.com/securesign-pqc/secure-sign-pqc-operator v0.0.0
 	k8s.io/api v0.37.0
 	k8s.io/apimachinery v0.37.0
 	sigs.k8s.io/yaml v1.6.0
@@ -97,6 +97,6 @@ require (
 )
 
 // The generator reads the version profiles built into the operator.
-replace github.com/sealhouse/secure-sign-pqc-operator => ../..
+replace github.com/securesign-pqc/secure-sign-pqc-operator => ../..
 
-replace github.com/sigstore/fulcio => github.com/sealhouse/fulcio v1.10.3-rhtas.1
+replace github.com/sigstore/fulcio => github.com/securesign-pqc/fulcio v1.10.3-rhtas.1

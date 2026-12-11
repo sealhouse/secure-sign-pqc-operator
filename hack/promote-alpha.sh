@@ -5,6 +5,8 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $0 <catalog-repo>" >&2; exit 2; }
 catalog_repo="$(cd "$1" && pwd)"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$(cd "${CI_DIR:-${repo}/../ci}" && pwd)/hack/org.sh"
 registry="${REGISTRY_HOST:-localhost:5001}"
 package=secure-sign-pqc-operator
 channel=alpha
@@ -19,7 +21,7 @@ commit="$(get OPERATOR_COMMIT)"
   { echo "${env_file} is not from publish-alpha.sh --merge" >&2; exit 1; }
 previous="$(get PREVIOUS_CATALOG)"
 case "${catalog_image}" in
-  "${registry}/sealhouse/pqc-catalog@sha256:"*) ;;
+  "${registry}/${gh_org}/pqc-catalog@sha256:"*) ;;
   *) echo "catalog ${catalog_image} is not a pqc-catalog digest in ${registry}" >&2; exit 1 ;;
 esac
 [ -z "$(git -C "${catalog_repo}" status --porcelain)" ] ||
@@ -29,7 +31,7 @@ crane_args=()
 case "${registry}" in localhost:*) crane_args=(--insecure) ;; esac
 # The alpha must still be what the candidate was built to follow, or the candidate would drop a newer head
 # from the upgrade graph. A promote run again finds the alpha already at the candidate, and only records it.
-now="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}" 2>/dev/null || true)"
+now="$(crane digest "${crane_args[@]}" "${registry}/${gh_org}/pqc-catalog:${channel}" 2>/dev/null || true)"
 if [ "${now}" = "${catalog_image##*@}" ]; then
   echo "pqc-catalog:${channel} is already ${csv}"
 elif [ -n "${previous}" ]; then
@@ -46,7 +48,7 @@ if [ ! -f "${fbc}" ]; then
   [ -s "${fbc}" ] || { echo "${catalog_image} has no configs/${package}/catalog.json" >&2; exit 1; }
 fi
 [ "${now}" = "${catalog_image##*@}" ] || crane tag "${crane_args[@]}" "${catalog_image}" "${channel}"
-published="$(crane digest "${crane_args[@]}" "${registry}/sealhouse/pqc-catalog:${channel}")"
+published="$(crane digest "${crane_args[@]}" "${registry}/${gh_org}/pqc-catalog:${channel}")"
 [ "${catalog_image##*@}" = "${published}" ] ||
   { echo "pqc-catalog:${channel} is ${published}, not ${catalog_image##*@}" >&2; exit 1; }
 

@@ -3,7 +3,7 @@ package v2_0
 import (
 	"testing"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
 )
 
 func TestProfileHasEveryImageItsCapabilitiesNeed(t *testing.T) {

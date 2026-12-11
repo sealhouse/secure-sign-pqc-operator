@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
 )
 
 func fulcioCA(t *testing.T, eku []x509.ExtKeyUsage) *CA {

@@ -31,11 +31,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	pqcv1alpha1 "github.com/sealhouse/secure-sign-pqc-operator/api/v1alpha1"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/controller"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/pki"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions"
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	pqcv1alpha1 "github.com/securesign-pqc/secure-sign-pqc-operator/api/v1alpha1"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/controller"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/pki"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
 // newLogInstance is an instance with the identity log alone.

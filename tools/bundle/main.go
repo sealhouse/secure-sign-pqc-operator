@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sealhouse/secure-sign-pqc-operator/internal/versions/supported"
+	"github.com/securesign-pqc/secure-sign-pqc-operator/internal/versions/supported"
 )
 
 const defaultBase = "config/manifests/bases/secure-sign-pqc-operator.clusterserviceversion.yaml"
