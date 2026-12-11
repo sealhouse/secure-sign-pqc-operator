@@ -24,6 +24,9 @@ jobs:
       upgrade: merge-upgrade
       promote: merge-promote
       max-parallel: ${{ fromJSON(vars.SEALHOUSE_KIND_PARALLEL || '4') }}
+      # The PR lane's targets, run on main to fill the Go cache PRs restore.
+      test: test
+      lint: lint
     secrets:
       dispatch-app-id: ${{ secrets.SEALHOUSE_DISPATCH_APP_ID }}
       dispatch-app-key: ${{ secrets.SEALHOUSE_DISPATCH_APP_KEY }}
