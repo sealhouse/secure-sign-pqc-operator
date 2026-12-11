@@ -99,4 +99,4 @@ require (
 // The generator reads the version profiles built into the operator.
 replace github.com/sealhouse/secure-sign-pqc-operator => ../..
 
-replace github.com/sigstore/fulcio => github.com/sealhouse/fulcio v1.10.3-rhtas.1
+replace github.com/sigstore/fulcio => github.com/securesign-pqc/fulcio v1.10.3-rhtas.1
